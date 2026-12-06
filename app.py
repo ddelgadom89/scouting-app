@@ -204,14 +204,43 @@ with tab2:
     st.image(png_r, width="stretch")
     st.download_button("Descargar ranking", png_r, f"{meta['title'].replace(' ', '_')}_{league}.png", "image/png")
     st.divider()
+    kind = st.radio("Gráfico", ["Cuadrante de rol", "Dos métricas", "Solapamiento (3 métricas)"], horizontal=True)
     q1, q2 = st.columns([3, 1])
     opts = {f"{pdf.at[u, 'player']} — {pdf.at[u, 'team']}": u for u in rs.sort_values("Index", ascending=False).index}
-    hl = [opts[k] for k in q1.multiselect("Destacar", list(opts))]
-    nlab = q2.slider("Nombres", 5, 30, 12)
-    png_q = C.quadrant(rs, df, meta, pool, league + age_txt, minmin, handle, crest, hl, nlab)
+    hl = [opts[k] for k in q1.multiselect("Destacar", list(opts))] if kind != "Solapamiento (3 métricas)" else []
+    keys = an["keys"]
+    season = pdf["season"].dropna().iloc[0] if pdf["season"].notna().any() else ""
+    if kind == "Cuadrante de rol":
+        nlab = q2.slider("Nombres", 5, 30, 12)
+        png_q = C.quadrant(rs, df, meta, pool, league + age_txt, minmin, handle, crest, hl, nlab)
+        fname = f"{meta['x']}_vs_{meta['y']}_{league}.png"
+    elif kind == "Dos métricas":
+        nlab = q2.slider("Nombres", 5, 40, 24)
+        presets = [(t, x, y) for t, x, y in C.SCATTER_PRESETS if x in keys and y in keys]
+        choice = st.selectbox("Combinación", [t for t, _, _ in presets] + ["Personalizada"])
+        if choice == "Personalizada":
+            m1, m2, m3 = st.columns([1, 1, 2])
+            xk = m1.selectbox("Eje X", keys, format_func=D.LABEL.get)
+            yk = m2.selectbox("Eje Y", keys, index=min(1, len(keys) - 1), format_func=D.LABEL.get)
+            title = m3.text_input("Título", f"{D.LABEL[yk]} vs {D.LABEL[xk]}")
+        else:
+            title, xk, yk = next(p_ for p_ in presets if p_[0] == choice)
+        png_q = C.metric_scatter(view, pdf, xk, yk, title, league + age_txt, season, minmin, handle, crest,
+                                 highlight=hl, pool=pool, max_labels=nlab)
+        fname = f"{title}_{league}.png"
+    else:
+        defaults = [k for k in C.VENN_PRESETS.get(pool, []) if k in keys]
+        defaults += [k for k in keys if k not in defaults][: 3 - len(defaults)]
+        v1, v2, v3 = st.columns(3)
+        ks = [col.selectbox(f"Métrica {i + 1}", keys, index=keys.index(defaults[i]), format_func=D.LABEL.get)
+              for i, col in enumerate((v1, v2, v3))]
+        if len(set(ks)) < 3:
+            st.warning("Elige tres métricas distintas.")
+            st.stop()
+        png_q = C.venn(view, an["pct"], ks, league + age_txt, season, minmin, handle, crest, pool)
+        fname = f"Overlap_{league}_{pool}.png"
     st.image(png_q, width="stretch")
-    st.download_button("Descargar cuadrante", png_q, f"{meta['x']}_vs_{meta['y']}_{league}.png".replace(" ", "_"),
-                       "image/png")
+    st.download_button("Descargar gráfico", png_q, fname.replace(" ", "_").replace("?", ""), "image/png")
 
 # --- Tabla ------------------------------------------------------------------
 with tab3:

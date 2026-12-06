@@ -473,3 +473,248 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
     fig.text(0.05, 0.018, f"Sample: {len(rs)} {D.POOL_SHORT[pool]} (≥{minmin} mins) · names: top {n} by index · "
              f"role scores rescaled 0–100 · Data: FotMob · {handle}", fontsize=7, color=MUTED)
     return _png(fig, BG)
+
+
+# ============================================================================
+# 4. Dos métricas libres (p90) — "Who creates and shoots in volume?"
+# ============================================================================
+ORANGE = "#FF9F43"
+
+
+def _short(name):
+    parts = name.split()
+    return name if len(name) <= 14 else parts[-1]
+
+
+def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle, crest, highlight=(),
+                   pool="", young=21, max_labels=24):
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    d = view[[xk, yk, "player", "team_id", "age"]].dropna(subset=[xk, yk]).copy()
+    P = pool_df[[xk, yk]].dropna()
+    ax_avg, ay_avg = P[xk].mean(), P[yk].mean()
+    qx, qy = P[xk].quantile(0.8), P[yk].quantile(0.8)
+    top = d[(d[xk] >= qx) & (d[yk] >= qy)]
+    W, H = 10, 11
+    fig = plt.figure(figsize=(W, H), facecolor=BG)
+    Y = lambda y: 1 - y / H  # noqa: E731
+    lx = D.LABEL[xk] if D.LABEL[xk].startswith("x") else D.LABEL[xk].lower()
+    ly = D.LABEL[yk] if D.LABEL[yk].startswith("x") else D.LABEL[yk].lower()
+    fig.text(0.05, Y(0.85), title.upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
+    fig.text(0.05, Y(1.18), f"{league} {season} · {D.LABEL[yk]} against {lx}, per 90 · {minmin}+ minutes · "
+             f"{len(d)} {D.POOL_SHORT.get(pool, 'players')}", fontsize=9.5, color=MUTED)
+    ax = fig.add_axes([0.08, 0.075, 0.88, Y(1.55) - 0.075])
+    ax.set_facecolor(BG)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    xmax, ymax = d[xk].max(), d[yk].max()
+    xmin, ymin = min(0, d[xk].min()), min(0, d[yk].min())
+    px, py = (xmax - xmin) * 0.06, (ymax - ymin) * 0.07
+    ax.set_xlim(xmin - px, xmax + px * 1.6)
+    ax.set_ylim(ymin - py, ymax + py * 1.6)
+    # caja "top fifth for both"
+    x1, y1 = xmax + px * 1.3, ymax + py * 1.3
+    ax.add_patch(FancyBboxPatch((qx, qy), x1 - qx, y1 - qy, boxstyle="round,pad=0,rounding_size=0.01",
+                                fc="#0F2D2C", ec=TEAL, lw=1, ls="--", zorder=0, mutation_aspect=(ymax - ymin) / (xmax - xmin + 1e-9)))
+    ax.text(x1 - px * 0.15, y1 - py * 0.2, f"{D.LABEL[xk]} + {ly}".upper(), ha="right", va="top", fontsize=7.5,
+            fontweight="bold", color=BG, bbox=dict(boxstyle="round,pad=0.35", fc=TEAL, ec="none"), zorder=3)
+    ax.text(x1 - px * 0.15, y1 - py * 0.85, f"Top fifth for both: {len(top)} of {len(d)}", ha="right", va="top",
+            fontsize=8, color=MUTED, zorder=3)
+    ax.axvline(ax_avg, color="#56607A", ls=":", lw=1, zorder=1)
+    ax.axhline(ay_avg, color="#56607A", ls=":", lw=1, zorder=1)
+    ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
+    ax.text(xmin - px * 0.9, ay_avg, f"AVG {ay_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
+    ax.text(xmin - px * 0.6, ymax + py * 1.3, f"{D.LABEL[yk]} first", color=MUTED, fontsize=8.5, va="top",
+            fontweight="bold")
+    ax.text(xmax + px * 1.3, ymin - py * 0.6, f"{D.LABEL[xk]} first", color=MUTED, fontsize=8.5, ha="right",
+            fontweight="bold")
+    ax.tick_params(colors=MUTED, labelsize=9, length=0)
+    ax.set_xlabel(f"{D.LABEL[xk]} per 90 →", color=TXT, fontsize=10, labelpad=8)
+    ax.set_ylabel(f"{D.LABEL[yk]} per 90 →", color=TXT, fontsize=10, labelpad=8)
+    # quién lleva nombre (prioridad: destacados, extremos, top fifth, mejores por suma de percentiles)
+    score = d[xk].rank(pct=True) + d[yk].rank(pct=True)
+    bx, by = d[xk].idxmax(), d[yk].idxmax()
+    must = set(highlight) | {bx, by} | set(top.index)
+    order = list(dict.fromkeys([u for u in d.index if u in must] +
+                               list(score.sort_values(ascending=False).index)))
+    xr, yr = ax.get_xlim(), ax.get_ylim()
+    sx, sy = (xr[1] - xr[0]), (yr[1] - yr[0])
+    placed = []  # cajas (x0, x1, y0, y1) de etiquetas ya puestas, en unidades de datos
+    labels = {}
+    for u in order:
+        if len(labels) >= max_labels and u not in must:
+            break
+        r = d.loc[u]
+        name = _short(r["player"])
+        w, h = len(name) * 0.0085 * sx, 0.022 * sy
+        for dx_, dy_, ha in ((0.012, 0, "left"), (-0.012, 0, "right"), (0, -0.03, "center"), (0, 0.03, "center")):
+            tx, ty = r[xk] + dx_ * sx, r[yk] + dy_ * sy
+            x0 = tx if ha == "left" else tx - w if ha == "right" else tx - w / 2
+            box = (x0, x0 + w, ty - h / 2, ty + h / 2)
+            if not any(box[0] < b[1] and box[1] > b[0] and box[2] < b[3] and box[3] > b[2] for b in placed):
+                placed.append(box)
+                labels[u] = (tx, ty, ha)
+                break
+    for u, r in d.sort_values(yk).iterrows():
+        x, y = r[xk], r[yk]
+        hl, on = u in highlight, u in labels
+        img = crest(r["team_id"])
+        sc = 1.25 if hl else (1 if on else 0.7)
+        if img is not None:
+            oi = OffsetImage(np.asarray(img), zoom=(0.24 * 72 / img.size[1]) * sc, alpha=1 if on else 0.5)
+            ax.add_artist(AnnotationBbox(oi, (x, y), frameon=False, zorder=5 if on else 3))
+        else:
+            ax.plot(x, y, "o", ms=6 * sc, color=TEAL if hl else "#9AA6C0", alpha=1 if on else 0.45, zorder=4)
+        if hl or u in (bx, by):
+            ax.plot(x, y, "o", ms=17, mfc="none", mec=TEAL if hl else ORANGE, mew=1.6, zorder=6)
+        if on:
+            tx, ty, ha = labels[u]
+            yg = pd.notna(r["age"]) and r["age"] <= young
+            ax.text(tx, ty, _short(r["player"]), fontsize=7.3, va="center", ha=ha, fontweight="bold",
+                    color=TEAL if hl else (ORANGE if yg else TXT), zorder=7)
+    # llamadas "most X / most Y" (caja con título naranja)
+    def frac(u):
+        return (d.loc[u, xk] - xr[0]) / sx, (d.loc[u, yk] - yr[0]) / sy
+
+    pts = np.array([frac(u) for u in d.index])
+    used = []
+    for u, k, other in ((by, yk, xk), (bx, xk, yk)):
+        r = d.loc[u]
+        fx, fy = frac(u)
+        bw, bh = 0.27, 0.085
+        best, bcost = None, 1e9
+        for dx_ in (-0.32, -0.2, 0, 0.2, 0.32):
+            for dy_ in (-0.3, -0.2, -0.12, 0.12, 0.2):
+                cx = min(max(fx + dx_, bw / 2 + 0.01), 1 - bw / 2 - 0.01)
+                cy = min(max(fy + dy_, bh / 2 + 0.03), 1 - bh / 2 - 0.02)
+                cover = ((np.abs(pts[:, 0] - cx) < bw / 2 + 0.02) & (np.abs(pts[:, 1] - cy) < bh / 2 + 0.02)).sum()
+                clash = any(abs(cx - a_) < bw + 0.01 and abs(cy - b_) < bh + 0.01 for a_, b_ in used)
+                topbox = (cx + bw / 2 > (qx - xr[0]) / sx) and (cy + bh / 2 > (qy - yr[0]) / sy)
+                cost = cover * 3 + clash * 100 + topbox * 2 + np.hypot(cx - fx, cy - fy)
+                if cost < bcost:
+                    best, bcost = (cx, cy), cost
+        cx, cy = best
+        used.append(best)
+        oth = D.LABEL[other] if D.LABEL[other].startswith("x") else D.LABEL[other].lower()
+        ax.annotate("", xy=(r[xk], r[yk]), xytext=(cx, cy + (bh / 2 if cy < fy else -bh / 2)),
+                    textcoords="axes fraction", arrowprops=dict(arrowstyle="-", color=ORANGE, lw=1), zorder=8)
+        ax.add_patch(FancyBboxPatch((cx - bw / 2, cy - bh / 2), bw, bh, transform=ax.transAxes,
+                                    boxstyle="round,pad=0,rounding_size=0.012", fc=PANEL, ec=ORANGE, lw=1.3, zorder=9))
+        ax.text(cx - bw / 2 + 0.012, cy + bh / 2 - 0.016, f"MOST {D.LABEL[k].upper()}", transform=ax.transAxes,
+                fontsize=7, color=ORANGE, fontweight="bold", va="top", zorder=10)
+        ax.text(cx - bw / 2 + 0.012, cy + 0.0, f"{r['player']} {r[k]:.2f}", transform=ax.transAxes, fontsize=9.5,
+                color=TXT, fontweight="bold", va="center", zorder=10)
+        ax.text(cx - bw / 2 + 0.012, cy - bh / 2 + 0.014, f"with {r[other]:.2f} {oth} per 90",
+                transform=ax.transAxes, fontsize=7.5, color=MUTED, va="bottom", zorder=10)
+    young_note = f" Orange name: {young} or under." if d["age"].notna().any() else ""
+    fig.text(0.05, 0.03, f"Dotted lines: average of all {len(P)} players in the sample.{young_note} "
+             f"Shaded box: top fifth for both measures.", fontsize=7.5, color=MUTED)
+    fig.text(0.05, 0.014, "Data: FotMob · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
+    fig.text(0.96, 0.018, handle, fontsize=8.5, color=TXT, ha="right", fontweight="bold")
+    return _png(fig, BG)
+
+
+# ============================================================================
+# 5. Solapamiento de 3 métricas (top quarter) — diagrama de Venn
+# ============================================================================
+def venn(view, pct_all, keys, league, season, minmin, handle, crest, pool, q=75):
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    pct = pct_all.loc[view.index, keys]
+    sets = [set(pct.index[pct[k] >= q]) for k in keys]
+    A, B, Cc = sets
+    regions = {"A": A - B - Cc, "B": B - A - Cc, "C": Cc - A - B, "AB": (A & B) - Cc, "AC": (A & Cc) - B,
+               "BC": (B & Cc) - A, "ABC": A & B & Cc}
+    allin = regions["ABC"]
+    names = lambda us: [view.loc[u, "player"] for u in us]  # noqa: E731
+    if len(allin) == 1:
+        title = f"Only {names(allin)[0]} is top quarter for all three."
+    elif not allin:
+        title = "Nobody is top quarter for all three."
+    else:
+        title = f"{len(allin)} {D.POOL_SHORT[pool]} are top quarter for all three."
+    W, H = 10, 10.6
+    fig = plt.figure(figsize=(W, H), facecolor=BG)
+    fig.text(0.05, 0.955, f"OVERLAP · {league} {D.POOL_SHORT[pool]} · {season}".upper(), fontsize=9, color=MUTED,
+             fontweight="bold")
+    fig.text(0.05, 0.9, title.upper(), fontsize=34 if len(title) < 46 else 27, color=TXT, fontfamily=TITLE_FONT)
+    ax = fig.add_axes([0.05, 0.08, 0.9, 0.78])
+    ax.set_xlim(-3.2, 3.2)
+    ax.set_ylim(-3.05, 2.75)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    R = 1.62
+    cs = [(-0.95, 0.55), (0.95, 0.55), (0, -1.1)]
+    for c in cs:
+        ax.add_patch(Circle(c, R, fc="#1A2338", ec="#3A4766", lw=1.2, alpha=0.75, zorder=1))
+    # centro resaltado: intersección de los tres círculos
+    xs, ys = np.meshgrid(np.linspace(-1.5, 1.5, 900), np.linspace(-1.5, 1.5, 900))
+    inside = np.ones_like(xs, bool)
+    for cx, cy in cs:
+        inside &= (xs - cx) ** 2 + (ys - cy) ** 2 <= R ** 2
+    ax.contourf(xs, ys, inside.astype(float), levels=[0.5, 1.5], colors=[TEAL], alpha=0.9, zorder=2)
+    labels = [D.LABEL[k] for k in keys]
+    ax.text(-2.15, 2.35, f"{labels[0]}", fontsize=12, color=TXT, fontweight="bold", ha="center", rotation=28)
+    ax.text(-2.05, 2.08, "top quarter, per 90" if keys[0] not in D.PCT_KEYS else "top quarter",
+            fontsize=8.5, color=MUTED, ha="center", rotation=28)
+    ax.text(2.15, 2.35, f"{labels[1]}", fontsize=12, color=TXT, fontweight="bold", ha="center", rotation=-28)
+    ax.text(2.05, 2.08, "top quarter, per 90" if keys[1] not in D.PCT_KEYS else "top quarter",
+            fontsize=8.5, color=MUTED, ha="center", rotation=-28)
+    ax.text(0, -2.95, f"{labels[2]}  ·  " + ("top quarter, per 90" if keys[2] not in D.PCT_KEYS else "top quarter"),
+            fontsize=12, color=TXT, fontweight="bold", ha="center")
+    anchors = {"A": (-1.65, 0.95), "B": (1.65, 0.95), "C": (0, -1.95), "AB": (0, 1.35), "AC": (-1.05, -0.62),
+               "BC": (1.05, -0.62), "ABC": (0, 0.02)}
+    for reg, us in regions.items():
+        us = sorted(us, key=lambda u: -pct.loc[u].sum())
+        cx, cy = anchors[reg]
+        if reg == "ABC":
+            if len(us) == 1:
+                u = us[0]
+                img = crest(view.loc[u, "team_id"])
+                if img is not None:
+                    ax.add_artist(AnnotationBbox(OffsetImage(np.asarray(img), zoom=0.5 * 72 / img.size[1]),
+                                                 (cx, cy + 0.38), frameon=False, zorder=6))
+                nm = _short(view.loc[u, "player"])
+                ax.text(cx, cy - 0.12, nm, ha="center", fontsize=15 if len(nm) <= 9 else 12 if len(nm) <= 12 else 10,
+                        fontweight="bold", color=BG, zorder=7)
+                continue
+            cap, cols, dx, dy = 4, 2, 0.5, 0.42
+        else:
+            cap = {"A": 8, "B": 8, "C": 8}.get(reg, 4)
+            cols, dx, dy = (3 if reg in ("A", "B", "C") else 2), 0.62, 0.5
+        shown = us[:cap]
+        rows = int(np.ceil(len(shown) / cols)) if shown else 0
+        for i, u in enumerate(shown):
+            rr, cc = divmod(i, cols)
+            n_in_row = min(cols, len(shown) - rr * cols)
+            x = cx + (cc - (n_in_row - 1) / 2) * dx
+            y = cy + ((rows - 1) / 2 - rr) * dy
+            img = crest(view.loc[u, "team_id"])
+            if img is not None:
+                ax.add_artist(AnnotationBbox(OffsetImage(np.asarray(img), zoom=0.2 * 72 / img.size[1]),
+                                             (x, y + 0.1), frameon=False, zorder=6))
+            else:
+                ax.add_patch(Circle((x, y + 0.1), 0.06, color=BG if reg == "ABC" else "#9AA6C0", zorder=6))
+            ax.text(x, y - 0.1, _short(view.loc[u, "player"]), ha="center", va="top", fontsize=7.3,
+                    fontweight="bold", color=BG if reg == "ABC" else TXT, zorder=7)
+        if len(us) > cap:
+            ax.text(cx, cy - (rows / 2 + 0.25) * dy, f"+{len(us) - cap} more", ha="center", fontsize=7,
+                    color=MUTED, zorder=7)
+    fig.text(0.05, 0.05, f"{len(view)} {league} {D.POOL_SHORT[pool]} with {minmin}+ minutes. Each circle holds the "
+             f"top quarter (75th percentile+) for its measure.", fontsize=8, color=MUTED)
+    fig.text(0.05, 0.03, "Data: FotMob · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
+    fig.text(0.95, 0.035, handle, fontsize=8.5, color=TXT, ha="right", fontweight="bold")
+    return _png(fig, BG)
+
+
+# combinaciones predefinidas
+SCATTER_PRESETS = [
+    ("Who creates and shoots?", "chances", "shots"), ("Box presence", "box", "xg"),
+    ("Creators: volume vs quality", "chances", "xa"), ("Passers vs carriers", "passes", "drib"),
+    ("Ball winners", "tackles", "inter"), ("Range of passing", "passes", "long"),
+    ("Last line of defence", "clear", "blocks"), ("Pressing up front", "poss3", "recov"),
+    ("Shot stoppers", "saves", "gp"), ("Sweeper keepers", "sweeper", "claims"),
+]
+VENN_PRESETS = {
+    "CB": ["long", "inter", "clear"], "FB": ["chances", "tackles", "drib"], "DM": ["recov", "passes", "tackles"],
+    "CAM": ["xa", "drib", "shots"], "W": ["xg", "drib", "chances"], "ST": ["goals", "box", "chances"],
+    "GK": ["savepct", "claims", "gkpass"],
+}
