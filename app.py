@@ -1,5 +1,6 @@
 """Scouting app — FotMob: Ekstraklasa, Czech 1. liga, Slovakia 1. liga (+ big five para similares)."""
 import colorsys
+import hashlib
 import io
 
 import numpy as np
@@ -17,8 +18,12 @@ st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>"
 
 # ---------------------------------------------------------------------------
 @st.cache_data(ttl=6 * 3600, show_spinner="Cargando datos de FotMob…")
-def load():
+def load(version):
     return D.load_all()
+
+
+# si cambia data.py, la caché se invalida sola
+_DATA_VERSION = hashlib.md5(open(D.__file__, "rb").read()).hexdigest()
 
 
 @st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
@@ -71,7 +76,7 @@ def club_colors(img, default=("#0B3D91", "#D0202E")):
 
 
 # ---------------------------------------------------------------------------
-df = load()
+df = load(_DATA_VERSION)
 leagues = [lg for lg in D.MY_LEAGUES if lg in set(df["league"])]
 pools = ["CAM", "W", "ST", "DM", "FB", "CB", "GK"]
 
