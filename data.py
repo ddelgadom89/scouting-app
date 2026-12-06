@@ -198,12 +198,15 @@ def load_league(name, cfg):
     raw["age"] = ((today - dob).dt.days / 365.25).where(dob.notna(), pd.to_numeric(raw["age"], errors="coerce"))
     # posición real según alineaciones (la más jugada en minutos): tiene prioridad
     raw["pos_share"] = np.nan
+    raw["pos_breakdown"] = None
     lp = _read(f"{cfg['lineups']}/player_positions.csv") if cfg.get("lineups") else None
     if lp is not None and "position" in lp:
         lp = lp.drop_duplicates("player_id").set_index("player_id")
         hit = raw["player_id"].isin(lp.index)
         raw.loc[hit, "position"] = raw.loc[hit, "player_id"].map(lp["position"])
         raw.loc[hit, "pos_share"] = raw.loc[hit, "player_id"].map(lp["position_share"])
+        if "positions" in lp:
+            raw.loc[hit, "pos_breakdown"] = raw.loc[hit, "player_id"].map(lp["positions"])
         raw.loc[hit, "pos_src"] = "lineups"
     tf = _read(f"{cfg['lineups']}/team_formations.csv") if cfg.get("lineups") else None
     if tf is not None and "league" not in tf:
@@ -218,7 +221,7 @@ def load_league(name, cfg):
     base_cols = ["player_id", "player", "team_id", "team", "minutes", "matches"]
     out = raw[base_cols].copy()
     out["position"] = raw["position"]
-    out["pos_src"], out["pos_share"] = raw["pos_src"], raw["pos_share"]
+    out["pos_src"], out["pos_share"], out["pos_breakdown"] = raw["pos_src"], raw["pos_share"], raw["pos_breakdown"]
     for c in ("age", "height", "market_value", "country"):
         out[c] = raw[c]
     out["role"] = out["position"].map(role_of)
@@ -235,6 +238,7 @@ def load_league(name, cfg):
     if gkraw is not None and len(gkraw):
         gk = gkraw[base_cols].copy()
         gk["position"], gk["role"], gk["pos_est"], gk["pos_src"], gk["pos_share"] = 11, "GK", False, "gk", np.nan
+        gk["pos_breakdown"] = "11:1.00"
         for c in ("age", "height", "market_value", "country"):
             gk[c] = gkraw["player_id"].map(raw.drop_duplicates("player_id").set_index("player_id")[c]) \
                 if c in raw else np.nan

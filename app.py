@@ -11,6 +11,7 @@ from PIL import Image
 
 import charts as C
 import data as D
+import ficha as F
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
@@ -129,7 +130,7 @@ if est > 0.5:
     st.info(f"Las posiciones de {league} están estimadas a partir de las estadísticas hasta que el repo "
             f"tenga `data/positions.csv` (workflow «FotMob posiciones»).")
 
-tab1, tab2, tab3 = st.tabs(["Informe", "Rol y cuadrante", "Tabla"])
+tab1, tabF, tab2, tab3 = st.tabs(["Informe", "Ficha", "Rol y cuadrante", "Tabla"])
 
 # --- Informe ----------------------------------------------------------------
 with tab1:
@@ -158,6 +159,40 @@ with tab1:
         png = C.report(p, an, pdf, sims, nk, sim_name, pool, minmin, c1, c2, headline, handle, crest, wp)
     st.image(png, width="stretch")
     st.download_button("Descargar PNG", png, f"{p['player'].replace(' ', '_')}_report.png", "image/png")
+
+# --- Ficha ------------------------------------------------------------------
+with tabF:
+    zr = an["zr"]
+    rank = int((zr > zr[uid]).sum()) + 1
+    zpct = zr.rank(pct=True)[uid] * 100
+    st.markdown(F.CSS + F.header(p), unsafe_allow_html=True)
+    st.write("")
+    k1, k2, k3 = st.columns([1, 1.15, 2])
+    k1.markdown(F.ring(zpct, "OVERALL SCORE", f"Z-Rating {zr[uid]:.1f} · better than {zpct:.0f}% of "
+                       f"{D.POOL_SHORT[pool]} in the {league}"), unsafe_allow_html=True)
+    k2.markdown(F.stats_card(p, zr[uid], rank, len(zr), pool), unsafe_allow_html=True)
+    k3.markdown(F.value_card(p), unsafe_allow_html=True)
+    st.write("")
+    left, right = st.columns([2, 1])
+    with left:
+        ps = F.pillar_scores(an, uid)
+        rows = "".join(F.bar_row(name, ps[name]) for name in an["pillars"].columns)
+        st.markdown(f'<div class="fx-card"><div class="fx-title">PERFORMANCE</div>'
+                    f'<div class="fx-note" style="margin:-6px 0 6px">Score /100 = percentile vs {len(pdf)} '
+                    f'{D.POOL_SHORT[pool]} in the {league} (min. {minmin} mins)</div>{rows}</div>',
+                    unsafe_allow_html=True)
+        for name, ks in D.pillars_for(pool).items():
+            ks = [k for k in ks if k in an["keys"]]
+            if not ks or name not in an["pillars"]:
+                continue
+            with st.expander(f"{name} · {ps[name]:.0f}"):
+                st.markdown("".join(F.bar_row(D.LABEL[k], an["pct"].loc[uid, k], C.fmt_val(k, p[k])) for k in ks)
+                            + '<div class="fx-note">Per 90 unless stated · percentile vs same group</div>',
+                            unsafe_allow_html=True)
+    with right:
+        st.markdown(F.pitch(p), unsafe_allow_html=True)
+    st.write("")
+    st.markdown(F.similar_card(sims), unsafe_allow_html=True)
 
 # --- Rol y cuadrante -----------------------------------------------------------
 with tab2:
