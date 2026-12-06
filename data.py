@@ -347,24 +347,75 @@ def league_pool(df, league, pool, minmin):
     return df[(df["league"] == league) & (df["pool"] == pool) & (df["minutes"] >= minmin)]
 
 
-def similar(df, uid, pool, minmin, leagues, n=5):
-    """Similitud coseno con las métricas estandarizadas dentro de cada liga."""
+# Fuerza aproximada de cada liga (1 = Premier League). Estimación propia a partir de coeficientes
+# UEFA y Elo de clubes: ajústala si no estás de acuerdo.
+LEAGUE_STRENGTH = {
+    "Premier League": 1.00, "LaLiga": 0.93, "Serie A": 0.92, "Bundesliga": 0.91, "Ligue 1": 0.85,
+    "Liga Portugal": 0.78, "Superligaen": 0.68, "Czech 1. liga": 0.67, "Serie B": 0.66, "LaLiga 2": 0.66,
+    "Eliteserien": 0.64, "Ekstraklasa": 0.63, "Allsvenskan": 0.62, "Slovakia 1. liga": 0.55, "Veikkausliiga": 0.50,
+}
+LEVEL_K = 5.0     # cuántos z vale 1 punto de fuerza de liga (0,29 de diferencia ≈ 1,5 z)
+LEVEL_SPAN = 2.5  # diferencia de nivel (en z) que deja la similitud de nivel en 0
+
+# pilar de cada métrica para equilibrar la similitud
+SIM_PILLAR = {**{k: "Attacking" for k in ("goals", "xg", "shots", "sot", "box")},
+              **{k: "Creating" for k in ("assists", "xa", "chances", "bigch")},
+              **{k: "On the ball" for k in ("drib", "dribpct", "passes", "passpct", "long")},
+              **{k: "Defending" for k in ("recov", "tackles", "inter", "clear", "blocks", "poss3")},
+              **{k: "Shot stopping" for k in ("savepct", "gp", "saves")},
+              **{k: "Results" for k in ("gc", "cspct")},
+              **{k: "Box & sweeping" for k in ("claims", "sweeper")}, "gkpass": "Distribution"}
+
+
+def similar(df, uid, pool, minmin, leagues, n=5, w_profile=0.7, filt=None):
+    """Perfiles similares.
+    1) z-score de cada métrica dentro de su liga y posición
+    2) cada pilar pesa lo mismo (peso de una métrica = 1 / nº de métricas de su pilar)
+    3) perfil = similitud coseno ponderada; nivel = calidad dentro de la liga + fuerza de la liga
+    4) similitud final = w_profile·perfil + (1−w_profile)·nivel, y en qué se parecen / diferencian
+    """
     me = df.loc[uid]
     cand = df[(df["league"].isin(set(leagues) | {me["league"]})) & (df["pool"] == pool) & (df["minutes"] >= minmin)]
     own = has_data(cand[cand["league"] == me["league"]], metric_keys(pool))
     keys = [k for k in own if all(cand.loc[cand["league"] == lg, k].notna().any()
                                   for lg in cand["league"].unique())]
     Z = cand[keys].astype(float).groupby(cand["league"]).transform(
-        lambda s: (s - s.mean()) / (s.std(ddof=0) or 1)).fillna(0)
+        lambda s: (s - s.mean()) / (s.std(ddof=0) or 1)).fillna(0).clip(-3, 3)
     for k in keys:
         if k in INVERT:
             Z[k] = -Z[k]
-    v = Z.loc[uid].to_numpy()
-    M = Z.to_numpy()
-    sim = M @ v / (np.linalg.norm(M, axis=1) * np.linalg.norm(v) + 1e-9)
-    res = cand.assign(sim=np.clip(sim * 100, 0, 100))
+    cnt = pd.Series([SIM_PILLAR.get(k, k) for k in keys]).value_counts()
+    w = np.array([1 / cnt[SIM_PILLAR.get(k, k)] for k in keys])
+    sw = np.sqrt(w)
+    M = Z.to_numpy() * sw
+    v = Z.loc[uid].to_numpy() * sw
+    prof = M @ v / (np.linalg.norm(M, axis=1) * np.linalg.norm(v) + 1e-9)
+    prof = np.clip(prof * 100, 0, 100)
+    # nivel: media ponderada de z (calidad en su liga) + ajuste por fuerza de liga
+    q = (Z.to_numpy() * w).sum(axis=1) / w.sum()
+    strength = cand["league"].map(LEAGUE_STRENGTH).fillna(0.6).to_numpy()
+    lvl = q + LEVEL_K * (strength - 1)
+    me_lvl = lvl[list(cand.index).index(uid)]
+    lsim = np.clip(100 * (1 - np.abs(lvl - me_lvl) / LEVEL_SPAN), 0, 100)
+    res = cand.assign(profile=prof, level=lsim, level_gap=lvl - me_lvl,
+                      sim=w_profile * prof + (1 - w_profile) * lsim)
     res = res[(res.index != uid) & (res["league"].isin(leagues))]
-    return res.sort_values("sim", ascending=False).head(n), len(keys)
+    if filt is not None:
+        res = filt(res)
+    res = res.sort_values("sim", ascending=False).head(n).copy()
+    # en qué se parecen: ambos destacan (mismo signo) | en qué difieren: mayor distancia
+    zm = Z.loc[uid]
+    shared, differs = [], []
+    for u in res.index:
+        zo = Z.loc[u]
+        both = pd.Series({k: min(abs(zm[k]), abs(zo[k])) if zm[k] * zo[k] > 0 else 0 for k in keys})
+        both = both[both >= 0.4].sort_values(ascending=False)
+        shared.append(", ".join(LABEL[k] if LABEL[k].startswith("x") else LABEL[k].lower() for k in both.index[:3]))
+        d = (zo - zm).abs().idxmax()
+        differs.append(f"{LABEL[d] if LABEL[d].startswith('x') else LABEL[d].lower()} "
+                       f"({'more' if zo[d] > zm[d] else 'less'})")
+    res["shared"], res["differs"] = shared, differs
+    return res, len(keys)
 
 
 # --- roles (rankings tipo "Complete wingers") ----------------------------------

@@ -55,7 +55,8 @@ def fmt_val(k, v):
 # ============================================================================
 # 1. Informe de jugador (blanco, estilo Urbanski)
 # ============================================================================
-def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, headline, handle, crest):
+def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, headline, handle, crest,
+           w_profile=0.7):
     plt.rcParams.update({"font.family": "DejaVu Sans"})
     uid = p.name
     pil_def = D.pillars_for(pool)
@@ -70,7 +71,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     W = 8.8
     bars_h = 0.4 + sum(0.38 + 0.27 * len(ks) for _, ks in groups) + 0.95
     rank_h = 1.97 + 0.37 * len(top) + (0.5 if extra else 0)
-    sim_h = (1.5 + 0.55 * len(sims)) if len(sims) else 0
+    sim_h = (1.75 + 0.72 * len(sims)) if len(sims) else 0
     H = 3.0 + bars_h + rank_h + sim_h + 0.85
     fig = plt.figure(figsize=(W, H), facecolor="white")
     Y = lambda y: 1 - y / H  # noqa: E731
@@ -218,18 +219,32 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         y += 0.55
         fig.text(0.07, Y(y), f"Most similar profiles in {sim_scope}", fontsize=15, fontweight="bold", color=INK)
         y += 0.3
-        fig.text(0.07, Y(y), f"Same position, min. {minmin} mins. Cosine similarity across {n_sim_keys} "
-                 f"metrics, standardised within each league.", fontsize=9, color=GREY)
-        y += 0.2
+        how = ("Pillar-balanced cosine similarity" if w_profile >= 1 else
+               f"{w_profile:.0%} profile (pillar-balanced cosine) + {1 - w_profile:.0%} level (league-adjusted)")
+        fig.text(0.07, Y(y), f"Same position, min. {minmin} mins. {how},", fontsize=9, color=GREY)
+        y += 0.25
+        fig.text(0.07, Y(y), f"{n_sim_keys} metrics standardised within each league.", fontsize=9, color=GREY)
+        y += 0.02
         for _, r in sims.iterrows():
-            y += 0.55
-            _img(fig, crest(r["team_id"]), 0.095, Y(y), 0.42, 0.42, W, H)
-            fig.text(0.14, Y(y - 0.08), r["player"], fontsize=13, fontweight="bold", color=INK)
-            fig.text(0.14, Y(y + 0.14), f"{r['team']}, {r['league']}", fontsize=9.5, color=GREY)
+            y += 0.72
+            _img(fig, crest(r["team_id"]), 0.095, Y(y - 0.05), 0.42, 0.42, W, H)
+            agetxt = "" if pd.isna(r.get("age")) else f" · {int(r['age'])}"
+            fig.text(0.14, Y(y - 0.17), r["player"], fontsize=13, fontweight="bold", color=INK)
+            fig.text(0.14, Y(y + 0.05), f"{r['team']}, {r['league']}{agetxt}", fontsize=9.5, color=GREY)
+            expl = []
+            if r.get("shared"):
+                expl.append(f"Shared: {r['shared']}")
+            if r.get("differs"):
+                expl.append(f"Differs: {r['differs']}")
+            fig.text(0.14, Y(y + 0.26), "  ·  ".join(expl), fontsize=7.8, color=LIGHT, style="italic")
             hh = 0.2 / H
-            fig.add_artist(Rectangle((0.53, Y(y) - hh / 2), 0.33, hh, color=TRACK))
-            fig.add_artist(Rectangle((0.53, Y(y) - hh / 2), 0.33 * r["sim"] / 100, hh, color=c1))
-            fig.text(0.868, Y(y), f"{r['sim']:.0f}", fontsize=12, fontweight="bold", color=INK, va="center")
+            fig.add_artist(Rectangle((0.53, Y(y - 0.13) - hh / 2), 0.33, hh, color=TRACK))
+            fig.add_artist(Rectangle((0.53, Y(y - 0.13) - hh / 2), 0.33 * r["sim"] / 100, hh, color=c1))
+            fig.text(0.868, Y(y - 0.13), f"{r['sim']:.0f}", fontsize=12, fontweight="bold", color=INK, va="center")
+            if w_profile < 1:
+                gap = "higher" if r["level_gap"] > 0.25 else "lower" if r["level_gap"] < -0.25 else "similar"
+                fig.text(0.53, Y(y + 0.07), f"Profile {r['profile']:.0f}  ·  Level {r['level']:.0f} ({gap})",
+                         fontsize=7.8, color=GREY)
         y += 0.15
 
     # pie

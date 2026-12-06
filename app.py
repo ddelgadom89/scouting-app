@@ -147,13 +147,15 @@ with tab1:
     scope = c2_.radio("Perfiles similares en", list(scopes), horizontal=True)
     sim_leagues, sim_name = scopes[scope]
     p = df.loc[uid]
-    sims, nk = D.similar(df, uid, pool, minmin, sim_leagues, n=10000)
-    sims = by_age(sims).head(5)
+    mode = c2_.radio("Ordenar similares por", ["Perfil + nivel", "Solo perfil"], horizontal=True,
+                     help="Perfil: tipo de jugador. Nivel: calidad dentro de su liga + fuerza de la liga.")
+    wp = 0.7 if mode == "Perfil + nivel" else 1.0
+    sims, nk = D.similar(df, uid, pool, minmin, sim_leagues, n=5, w_profile=wp, filt=by_age)
     sim_name += (f" (ages {amin}–{amax})" if age_on else "")
     headline = st.text_area("Titular", C.auto_headline(p, an, pool), height=68)
     c1, c2 = (mc1, mc2) if cmode == "Manual" else club_colors(crest(p["team_id"]))
     with st.spinner("Dibujando informe…"):
-        png = C.report(p, an, pdf, sims, nk, sim_name, pool, minmin, c1, c2, headline, handle, crest)
+        png = C.report(p, an, pdf, sims, nk, sim_name, pool, minmin, c1, c2, headline, handle, crest, wp)
     st.image(png, width="stretch")
     st.download_button("Descargar PNG", png, f"{p['player'].replace(' ', '_')}_report.png", "image/png")
 
