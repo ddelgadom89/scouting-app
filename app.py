@@ -87,6 +87,9 @@ with st.sidebar:
     if cmode == "Manual":
         mc1 = st.color_picker("Principal", "#0B3D91")
         mc2 = st.color_picker("Top 10%", "#D0202E")
+    if st.button("↻ Recargar datos", help="Vuelve a leer los CSV de GitHub"):
+        st.cache_data.clear()
+        st.rerun()
     upd = df.groupby("league")["updated"].first()
     st.caption("Datos FotMob: " + " · ".join(f"{k} {upd.get(k, '')}" for k in leagues))
 
