@@ -71,7 +71,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     bars_h = 0.4 + sum(0.38 + 0.27 * len(ks) for _, ks in groups) + 0.95
     rank_h = 1.97 + 0.37 * len(top) + (0.5 if extra else 0)
     sim_h = (1.5 + 0.55 * len(sims)) if len(sims) else 0
-    H = 2.95 + bars_h + rank_h + sim_h + 0.85
+    H = 3.0 + bars_h + rank_h + sim_h + 0.85
     fig = plt.figure(figsize=(W, H), facecolor="white")
     Y = lambda y: 1 - y / H  # noqa: E731
     INK, GREY, LIGHT, TRACK = "#1A1A1A", "#666666", "#AAAAAA", "#E8EDF5"
@@ -89,6 +89,14 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     fig.text(x0, Y(0.95), p["player"], fontsize=27, fontweight="bold", color=INK)
     sub = f"{p['team']}  |  {D.ROLE_LABEL[p['role']]}  |  {p['league']} {p['season']}".strip()
     fig.text(x0, Y(1.3), sub, fontsize=12, color=GREY)
+    info = []
+    if pd.notna(p.get("pos_share")) and pool != "GK":
+        info.append(f"{D.ROLE_LABEL[p['role']]} in {p['pos_share']:.0%} of his league minutes")
+    if p.get("formation") and pd.notna(p.get("formation_n")):
+        n = int(p["formation_n"])
+        info.append(f"{p['team']} line up {p['formation']} ({round(p['formation_share'] * n)} of {n} games)")
+    if info:
+        fig.text(x0, Y(1.58), "  ·  ".join(info), fontsize=8.5, color=LIGHT)
     if pool == "GK":
         figs = [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
                 ("Clean sheets", f"{int(p['cs_tot'])}"),
@@ -106,16 +114,16 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         figs.append(("Z-Rating", f"{zr[uid]:.1f}"))
     step = min(0.105, 0.75 / len(figs))
     for i, (k, v) in enumerate(figs):
-        fig.text(x0 + i * step, Y(1.88), v, fontsize=17, fontweight="bold", color=c1)
-        fig.text(x0 + i * step, Y(2.1), k.upper(), fontsize=7.5, color=GREY)
-    hline(2.4)
+        fig.text(x0 + i * step, Y(1.98), v, fontsize=17, fontweight="bold", color=c1)
+        fig.text(x0 + i * step, Y(2.2), k.upper(), fontsize=7.5, color=GREY)
+    hline(2.45)
 
     # titular
     for i, line in enumerate(headline.split("\n")[:2]):
-        fig.text(0.07, Y(2.72 + i * 0.27), line, fontsize=12.5, style="italic", color=INK)
+        fig.text(0.07, Y(2.76 + i * 0.27), line, fontsize=12.5, style="italic", color=INK)
 
     # barras
-    y = 2.95 + 0.4
+    y = 3.0 + 0.4
     bx0, bx1 = 0.36, 0.86
     fig.text(0.345, Y(y - 0.12), "per 90", fontsize=8, color=GREY, ha="right")
     fig.text(0.868, Y(y - 0.12), "pct", fontsize=8, color=GREY)

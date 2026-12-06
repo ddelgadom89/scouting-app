@@ -150,6 +150,8 @@ with tab2:
 with tab3:
     t = pdf[["player", "team", "role", "minutes"]].copy()
     t["role"] = t["role"].map(D.ROLE_LABEL)
+    t["% en su posición"] = (pdf["pos_share"] * 100).round(0)
+    t["Formación equipo"] = pdf["formation"]
     t["Z-Rating"] = an["zr"].round(1)
     for c in an["pillars"]:
         t[c] = an["pillars"][c].round(0)
@@ -159,6 +161,7 @@ with tab3:
         t[f"{D.LABEL[k]} pct"] = an["pct"][k].round(0)
     t = t.sort_values("Z-Rating", ascending=False)
     cfg = {"player": "Jugador", "team": "Equipo", "role": "Posición", "minutes": "Min",
+           "% en su posición": st.column_config.NumberColumn("% en su posición", format="%d%%"),
            "Z-Rating": st.column_config.ProgressColumn("Z-Rating", min_value=30, max_value=70, format="%.1f")}
     cfg.update({f"{D.LABEL[k]} pct": st.column_config.ProgressColumn(f"{D.LABEL[k]} pct", min_value=0,
                                                                       max_value=100, format="%d") for k in show})

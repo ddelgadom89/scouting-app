@@ -13,22 +13,25 @@ EK, CZ, SK, T5 = (f"{RAW}/fotmob-ekstraklasa/main/data", f"{RAW}/fotmob-czech-1l
 # nombre -> archivos de jugadores de campo, porteros, posiciones, id FotMob, big five
 LEAGUES = {
     "Ekstraklasa": dict(files=[f"{EK}/fotmob_attack_latest.csv", f"{EK}/fotmob_defence_latest.csv"],
-                        gk=f"{EK}/fotmob_gk_latest.csv", positions=None, fid=196, big5=False),
+                        gk=f"{EK}/fotmob_gk_latest.csv", positions=None, fid=196, big5=False,
+                        lineups=EK, lkey="ekstraklasa"),
     "Czech 1. liga": dict(files=[f"{CZ}/fotmob_attack_latest.csv", f"{CZ}/fotmob_defence_latest.csv"],
-                          gk=f"{CZ}/fotmob_gk_latest.csv", positions=f"{CZ}/positions.csv", fid=122, big5=False),
+                          gk=f"{CZ}/fotmob_gk_latest.csv", positions=f"{CZ}/positions.csv", fid=122, big5=False,
+                          lineups=CZ, lkey="czech"),
     "Slovakia 1. liga": dict(files=[f"{SK}/fotmob_attack_latest.csv", f"{SK}/fotmob_defence_latest.csv"],
-                             gk=f"{SK}/fotmob_gk_latest.csv", positions=None, fid=176, big5=False),
+                             gk=f"{SK}/fotmob_gk_latest.csv", positions=None, fid=176, big5=False,
+                             lineups=f"{RAW}/fotmob-slovakia/main/data", lkey="slovakia"),
 }
 for name, slug, fid in [("Premier League", "premier_league", 47), ("LaLiga", "laliga", 87),
                         ("Serie A", "serie_a", 55), ("Bundesliga", "bundesliga", 54), ("Ligue 1", "ligue_1", 53)]:
     LEAGUES[name] = dict(files=[f"{T5}/{slug}_players_latest.csv"], gk=f"{T5}/{slug}_gk_latest.csv",
-                         positions=f"{T5}/positions.csv", fid=fid, big5=True)
+                         positions=f"{T5}/positions.csv", fid=fid, big5=True, lineups=T5, lkey=slug)
 LG = f"{RAW}/fotmob-ligas/main/data"
 for name, slug, fid in [("Serie B", "serie_b", 86), ("LaLiga 2", "laliga2", 140), ("Liga Portugal", "primeira_liga", 61),
                         ("Eliteserien", "eliteserien", 59), ("Allsvenskan", "allsvenskan", 67),
                         ("Superligaen", "superligaen", 46), ("Veikkausliiga", "veikkausliiga", 51)]:
     LEAGUES[name] = dict(files=[f"{LG}/{slug}/players_latest.csv"], gk=f"{LG}/{slug}/gk_latest.csv",
-                         positions=f"{LG}/positions.csv", fid=fid, big5=False)
+                         positions=f"{LG}/positions.csv", fid=fid, big5=False, lineups=LG, lkey=slug)
 MY_LEAGUES = [k for k, v in LEAGUES.items() if not v["big5"]]
 BIG5 = [k for k, v in LEAGUES.items() if v["big5"]]
 
@@ -37,9 +40,9 @@ ROLE_LABEL = {"GK": "Goalkeeper", "CB": "Centre-back", "FB": "Full-back", "DM": 
               "CM": "Central midfielder", "AM": "Attacking midfielder", "W": "Winger", "ST": "Striker"}
 POOL_OF = {"GK": "GK", "CB": "CB", "FB": "FB", "DM": "DM", "CM": "CAM", "AM": "CAM", "W": "W", "ST": "ST"}
 POOL_LABEL = {"CAM": "Central & attacking midfielders", "W": "Wingers", "ST": "Strikers",
-              "DM": "Defensive midfielders", "FB": "Full-backs", "CB": "Centre-backs", "GK": "Goalkeepers"}
+              "DM": "Defensive midfielders", "FB": "Full-backs & wing-backs", "CB": "Centre-backs", "GK": "Goalkeepers"}
 POOL_SHORT = {"CAM": "central & attacking midfielders", "W": "wingers", "ST": "strikers",
-              "DM": "defensive midfielders", "FB": "full-backs", "CB": "centre-backs", "GK": "goalkeepers"}
+              "DM": "defensive midfielders", "FB": "full-backs & wing-backs", "CB": "centre-backs", "GK": "goalkeepers"}
 
 
 def role_of(code):
@@ -53,7 +56,7 @@ def role_of(code):
     if row in (2, 3, 4, 5):
         return "CB" if 3 <= col <= 7 and row != 5 else "FB"
     if row == 6:
-        return "DM"
+        return "FB" if col <= 2 or col >= 8 else "DM"  # 62/68 = carrileros de un 3-4-x
     if row == 7:
         return "CM" if 3 <= col <= 7 else "W"
     if row in (8, 9):
@@ -112,7 +115,18 @@ def pillars_for(pool):
 
 
 # --- carga ------------------------------------------------------------------
+_CACHE = {}
+
+
 def _read(url):
+    if url in _CACHE:
+        c = _CACHE[url]
+        return None if c is None else c.copy()
+    _CACHE[url] = df = _read_raw(url)
+    return None if df is None else df.copy()
+
+
+def _read_raw(url):
     if not url:
         return None
     path = url
@@ -168,10 +182,26 @@ def load_league(name, cfg):
                 raw[c] = raw[c].fillna(raw["player_id"].map(f.drop_duplicates("player_id").set_index("player_id")[c]))
     if "position" not in raw:
         raw["position"] = np.nan
+    raw["pos_src"] = np.where(raw["position"].notna(), "squad", None)
     pos = _read(cfg["positions"])
     if pos is not None and "position" in pos:
         raw["position"] = raw["position"].fillna(raw["player_id"].map(pos.drop_duplicates("player_id")
                                                                       .set_index("player_id")["position"]))
+        raw["pos_src"] = np.where(raw["position"].notna(), "squad", None)
+    # posición real según alineaciones (la más jugada en minutos): tiene prioridad
+    raw["pos_share"] = np.nan
+    lp = _read(f"{cfg['lineups']}/player_positions.csv") if cfg.get("lineups") else None
+    if lp is not None and "position" in lp:
+        lp = lp.drop_duplicates("player_id").set_index("player_id")
+        hit = raw["player_id"].isin(lp.index)
+        raw.loc[hit, "position"] = raw.loc[hit, "player_id"].map(lp["position"])
+        raw.loc[hit, "pos_share"] = raw.loc[hit, "player_id"].map(lp["position_share"])
+        raw.loc[hit, "pos_src"] = "lineups"
+    tf = _read(f"{cfg['lineups']}/team_formations.csv") if cfg.get("lineups") else None
+    if tf is not None and "league" not in tf:
+        tf = None
+    if tf is not None:
+        tf = tf[tf["league"] == cfg["lkey"]].drop_duplicates("team_id").set_index("team_id")
     updated = str(raw["fecha"].max()) if "fecha" in raw else ""
 
     gkraw = _read(cfg["gk"])
@@ -180,6 +210,7 @@ def load_league(name, cfg):
     base_cols = ["player_id", "player", "team_id", "team", "minutes", "matches"]
     out = raw[base_cols].copy()
     out["position"] = raw["position"]
+    out["pos_src"], out["pos_share"] = raw["pos_src"], raw["pos_share"]
     out["role"] = out["position"].map(role_of)
     out["pos_est"] = False
     out["rating"] = _num(raw, "rating")
@@ -193,7 +224,7 @@ def load_league(name, cfg):
     gk = None
     if gkraw is not None and len(gkraw):
         gk = gkraw[base_cols].copy()
-        gk["position"], gk["role"], gk["pos_est"] = 11, "GK", False
+        gk["position"], gk["role"], gk["pos_est"], gk["pos_src"], gk["pos_share"] = 11, "GK", False, "gk", np.nan
         gk["rating"] = _num(gkraw, "rating")
         gk["cs_tot"] = _num(gkraw, "clean_sheet").fillna(0)
         gk["gp_tot"] = _num(gkraw, "_goals_prevented")
@@ -206,6 +237,11 @@ def load_league(name, cfg):
     for d in (out, gk):
         if d is not None:
             d["league"], d["updated"], d["season"] = name, updated, season
+            d["formation"], d["formation_share"], d["formation_n"] = None, np.nan, np.nan
+            if tf is not None:
+                d["formation"] = d["team_id"].map(tf["formation"])
+                d["formation_share"] = d["team_id"].map(tf["formation_share"])
+                d["formation_n"] = d["team_id"].map(tf["matches"])
             d["big5"] = cfg["big5"]
     return out, gk
 
@@ -232,10 +268,12 @@ def estimate_roles(df):
         nn = np.argsort(d, axis=1)[:, :7]
         df.loc[miss, "role"] = [pd.Series(roles[r]).mode().iloc[0] for r in nn]
         df.loc[miss, "pos_est"] = True
+        df.loc[miss, "pos_src"] = "est"
     return df
 
 
 def load_all():
+    _CACHE.clear()
     outs, gks = [], []
     for name, cfg in LEAGUES.items():
         o, g = load_league(name, cfg)
