@@ -86,6 +86,12 @@ with st.sidebar:
     plabel = st.selectbox("Posición", [D.POOL_LABEL[p] for p in pools])
     pool = pools[[D.POOL_LABEL[p] for p in pools].index(plabel)]
     minmin = st.slider("Minutos mínimos", 0, 1500, 540, step=90)
+    has_age = df["age"].notna().any()
+    if has_age:
+        amin, amax = st.slider("Edad", 15, 40, (15, 40))
+    else:
+        amin, amax = 15, 40
+        st.caption("Edad: disponible cuando corra el script de posiciones.")
     st.divider()
     handle = st.text_input("Handle", "@ddelgadom89")
     cmode = st.radio("Colores del informe", ["Del escudo", "Manual"], horizontal=True)
@@ -103,6 +109,21 @@ if len(pdf) < 5:
     st.warning("Hay muy pocos jugadores con esos filtros. Baja los minutos mínimos.")
     st.stop()
 an = D.analyze(pdf, pool)
+age_on = (amin, amax) != (15, 40)
+
+
+def by_age(frame):
+    """Filtro de edad (los percentiles siempre se calculan contra todo el grupo)."""
+    if not age_on:
+        return frame
+    return frame[frame["age"].between(amin, amax + 0.999)]
+
+
+age_txt = f" · ages {amin}–{amax}" if age_on else ""
+view = by_age(pdf)
+if view.empty:
+    st.warning("Ningún jugador cumple el filtro de edad.")
+    st.stop()
 est = df[df["league"] == league]["pos_est"].mean()
 if est > 0.5:
     st.info(f"Las posiciones de {league} están estimadas a partir de las estadísticas hasta que el repo "
@@ -112,8 +133,9 @@ tab1, tab2, tab3 = st.tabs(["Informe", "Rol y cuadrante", "Tabla"])
 
 # --- Informe ----------------------------------------------------------------
 with tab1:
-    order = an["zr"].sort_values(ascending=False).index
-    names = {f"{pdf.at[u, 'player']} — {pdf.at[u, 'team']}  ·  Z {an['zr'][u]:.1f}": u for u in order}
+    order = an["zr"].loc[view.index].sort_values(ascending=False).index
+    age_s = lambda u: "" if pd.isna(pdf.at[u, "age"]) else f"  ·  {int(pdf.at[u, 'age'])} años"  # noqa: E731
+    names = {f"{pdf.at[u, 'player']} — {pdf.at[u, 'team']}  ·  Z {an['zr'][u]:.1f}{age_s(u)}": u for u in order}
     c1_, c2_ = st.columns([3, 2])
     uid = names[c1_.selectbox("Jugador", list(names))]
     scopes = {}
@@ -125,7 +147,9 @@ with tab1:
     scope = c2_.radio("Perfiles similares en", list(scopes), horizontal=True)
     sim_leagues, sim_name = scopes[scope]
     p = df.loc[uid]
-    sims, nk = D.similar(df, uid, pool, minmin, sim_leagues)
+    sims, nk = D.similar(df, uid, pool, minmin, sim_leagues, n=10000)
+    sims = by_age(sims).head(5)
+    sim_name += (f" (ages {amin}–{amax})" if age_on else "")
     headline = st.text_area("Titular", C.auto_headline(p, an, pool), height=68)
     c1, c2 = (mc1, mc2) if cmode == "Manual" else club_colors(crest(p["team_id"]))
     with st.spinner("Dibujando informe…"):
@@ -138,7 +162,8 @@ with tab2:
     rs, meta = D.role_scores(pdf, pool)
     st.caption(f"{meta['title']}: {meta['x']} + {meta['y']}. Puntuaciones 0–100 dentro de la muestra "
                f"({len(pdf)} jugadores).")
-    png_r = C.role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo(league))
+    rs = rs.loc[view.index]
+    png_r = C.role_ranking(rs, df, meta, pool, league + age_txt, minmin, handle, crest, league_logo(league))
     st.image(png_r, width="stretch")
     st.download_button("Descargar ranking", png_r, f"{meta['title'].replace(' ', '_')}_{league}.png", "image/png")
     st.divider()
@@ -146,26 +171,30 @@ with tab2:
     opts = {f"{pdf.at[u, 'player']} — {pdf.at[u, 'team']}": u for u in rs.sort_values("Index", ascending=False).index}
     hl = [opts[k] for k in q1.multiselect("Destacar", list(opts))]
     nlab = q2.slider("Nombres", 5, 30, 12)
-    png_q = C.quadrant(rs, df, meta, pool, league, minmin, handle, crest, hl, nlab)
+    png_q = C.quadrant(rs, df, meta, pool, league + age_txt, minmin, handle, crest, hl, nlab)
     st.image(png_q, width="stretch")
     st.download_button("Descargar cuadrante", png_q, f"{meta['x']}_vs_{meta['y']}_{league}.png".replace(" ", "_"),
                        "image/png")
 
 # --- Tabla ------------------------------------------------------------------
 with tab3:
-    t = pdf[["player", "team", "role", "minutes"]].copy()
+    t = view[["player", "team", "role", "age", "height", "market_value", "minutes"]].copy()
+    t["age"] = t["age"].round(0)
     t["role"] = t["role"].map(D.ROLE_LABEL)
-    t["% en su posición"] = (pdf["pos_share"] * 100).round(0)
-    t["Formación equipo"] = pdf["formation"]
-    t["Z-Rating"] = an["zr"].round(1)
+    t["% en su posición"] = (view["pos_share"] * 100).round(0)
+    t["Formación equipo"] = view["formation"]
+    t["Z-Rating"] = an["zr"].loc[view.index].round(1)
     for c in an["pillars"]:
-        t[c] = an["pillars"][c].round(0)
+        t[c] = an["pillars"].loc[view.index, c].round(0)
     show = st.multiselect("Métricas", an["keys"], default=an["keys"][:6], format_func=D.LABEL.get)
     for k in show:
-        t[D.LABEL[k]] = pdf[k].round(2)
-        t[f"{D.LABEL[k]} pct"] = an["pct"][k].round(0)
+        t[D.LABEL[k]] = view[k].round(2)
+        t[f"{D.LABEL[k]} pct"] = an["pct"].loc[view.index, k].round(0)
     t = t.sort_values("Z-Rating", ascending=False)
     cfg = {"player": "Jugador", "team": "Equipo", "role": "Posición", "minutes": "Min",
+           "age": st.column_config.NumberColumn("Edad", format="%d"),
+           "height": st.column_config.NumberColumn("Altura", format="%d cm"),
+           "market_value": st.column_config.NumberColumn("Valor (€)", format="compact"),
            "% en su posición": st.column_config.NumberColumn("% en su posición", format="%d%%"),
            "Z-Rating": st.column_config.ProgressColumn("Z-Rating", min_value=30, max_value=70, format="%.1f")}
     cfg.update({f"{D.LABEL[k]} pct": st.column_config.ProgressColumn(f"{D.LABEL[k]} pct", min_value=0,

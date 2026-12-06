@@ -13,13 +13,14 @@ EK, CZ, SK, T5 = (f"{RAW}/fotmob-ekstraklasa/main/data", f"{RAW}/fotmob-czech-1l
 # nombre -> archivos de jugadores de campo, porteros, posiciones, id FotMob, big five
 LEAGUES = {
     "Ekstraklasa": dict(files=[f"{EK}/fotmob_attack_latest.csv", f"{EK}/fotmob_defence_latest.csv"],
-                        gk=f"{EK}/fotmob_gk_latest.csv", positions=None, fid=196, big5=False,
+                        gk=f"{EK}/fotmob_gk_latest.csv", positions=f"{EK}/positions.csv", fid=196, big5=False,
                         lineups=EK, lkey="ekstraklasa"),
     "Czech 1. liga": dict(files=[f"{CZ}/fotmob_attack_latest.csv", f"{CZ}/fotmob_defence_latest.csv"],
                           gk=f"{CZ}/fotmob_gk_latest.csv", positions=f"{CZ}/positions.csv", fid=122, big5=False,
                           lineups=CZ, lkey="czech"),
     "Slovakia 1. liga": dict(files=[f"{SK}/fotmob_attack_latest.csv", f"{SK}/fotmob_defence_latest.csv"],
-                             gk=f"{SK}/fotmob_gk_latest.csv", positions=None, fid=176, big5=False,
+                             gk=f"{SK}/fotmob_gk_latest.csv",
+                             positions=f"{RAW}/fotmob-slovakia/main/data/positions.csv", fid=176, big5=False,
                              lineups=f"{RAW}/fotmob-slovakia/main/data", lkey="slovakia"),
 }
 for name, slug, fid in [("Premier League", "premier_league", 47), ("LaLiga", "laliga", 87),
@@ -188,6 +189,13 @@ def load_league(name, cfg):
         raw["position"] = raw["position"].fillna(raw["player_id"].map(pos.drop_duplicates("player_id")
                                                                       .set_index("player_id")["position"]))
         raw["pos_src"] = np.where(raw["position"].notna(), "squad", None)
+    # edad, altura, valor (de las plantillas)
+    bio = pos.drop_duplicates("player_id").set_index("player_id") if pos is not None else None
+    today = pd.Timestamp.today()
+    for c in ("age", "height", "market_value", "country", "birth_date"):
+        raw[c] = raw["player_id"].map(bio[c]) if bio is not None and c in bio else np.nan
+    dob = pd.to_datetime(raw["birth_date"], errors="coerce")
+    raw["age"] = ((today - dob).dt.days / 365.25).where(dob.notna(), pd.to_numeric(raw["age"], errors="coerce"))
     # posición real según alineaciones (la más jugada en minutos): tiene prioridad
     raw["pos_share"] = np.nan
     lp = _read(f"{cfg['lineups']}/player_positions.csv") if cfg.get("lineups") else None
@@ -211,6 +219,8 @@ def load_league(name, cfg):
     out = raw[base_cols].copy()
     out["position"] = raw["position"]
     out["pos_src"], out["pos_share"] = raw["pos_src"], raw["pos_share"]
+    for c in ("age", "height", "market_value", "country"):
+        out[c] = raw[c]
     out["role"] = out["position"].map(role_of)
     out["pos_est"] = False
     out["rating"] = _num(raw, "rating")
@@ -225,6 +235,15 @@ def load_league(name, cfg):
     if gkraw is not None and len(gkraw):
         gk = gkraw[base_cols].copy()
         gk["position"], gk["role"], gk["pos_est"], gk["pos_src"], gk["pos_share"] = 11, "GK", False, "gk", np.nan
+        for c in ("age", "height", "market_value", "country"):
+            gk[c] = gkraw["player_id"].map(raw.drop_duplicates("player_id").set_index("player_id")[c]) \
+                if c in raw else np.nan
+            if bio is not None and c in bio:
+                gk[c] = gk[c].fillna(gkraw["player_id"].map(bio[c]))
+        dobg = pd.to_datetime(gkraw["player_id"].map(bio["birth_date"]), errors="coerce") \
+            if bio is not None and "birth_date" in bio else None
+        if dobg is not None:
+            gk["age"] = ((today - dobg).dt.days / 365.25).where(dobg.notna(), pd.to_numeric(gk["age"], errors="coerce"))
         gk["rating"] = _num(gkraw, "rating")
         gk["cs_tot"] = _num(gkraw, "clean_sheet").fillna(0)
         gk["gp_tot"] = _num(gkraw, "_goals_prevented")

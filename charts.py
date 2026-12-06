@@ -97,25 +97,30 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         info.append(f"{p['team']} line up {p['formation']} ({round(p['formation_share'] * n)} of {n} games)")
     if info:
         fig.text(x0, Y(1.58), "  ·  ".join(info), fontsize=8.5, color=LIGHT)
+    age = [] if pd.isna(p.get("age")) else [("Age", f"{int(p['age'])}")]
     if pool == "GK":
-        figs = [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
+        figs = age + [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
                 ("Clean sheets", f"{int(p['cs_tot'])}"),
                 ("Save %", fmt_val("savepct", p.get("savepct"))),
                 ("Goals prev.", "–" if pd.isna(p.get("gp_tot")) else f"{p['gp_tot']:+.1f}"),
                 ("Z-Rating", f"{zr[uid]:.1f}")]
         figs = [f for f in figs if f[1] != "–"]
     else:
-        figs = [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
-                ("Goals", f"{int(p['goals_tot'])}"), ("Assists", f"{int(p['assists_tot'])}")]
+        figs = age + [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
+                      ("Goals", f"{int(p['goals_tot'])}"), ("Assists", f"{int(p['assists_tot'])}")]
         if pd.notna(p.get("xg_tot")):
             figs.append(("xG", f"{p['xg_tot']:.1f}"))
         if pd.notna(p.get("xa_tot")):
             figs.append(("xA", f"{p['xa_tot']:.1f}"))
         figs.append(("Z-Rating", f"{zr[uid]:.1f}"))
-    step = min(0.105, 0.75 / len(figs))
-    for i, (k, v) in enumerate(figs):
-        fig.text(x0 + i * step, Y(1.98), v, fontsize=17, fontweight="bold", color=c1)
-        fig.text(x0 + i * step, Y(2.2), k.upper(), fontsize=7.5, color=GREY)
+    fs = 17 if len(figs) <= 7 else 15
+    widths = [max(len(v) * fs * 0.0011, len(k) * 0.0085) + 0.035 for k, v in figs]
+    scale = min(1.0, 0.76 / sum(widths))
+    xx = x0
+    for (k, v), w in zip(figs, widths):
+        fig.text(xx, Y(1.98), v, fontsize=fs, fontweight="bold", color=c1)
+        fig.text(xx, Y(2.2), k.upper(), fontsize=7.5, color=GREY)
+        xx += w * scale
     hline(2.45)
 
     # titular
@@ -337,7 +342,8 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
                  fontfamily=TITLE_FONT, ha="center", va="center")
         _img(fig, crest(pl["team_id"]), 0.135, Y(y), 0.44, 0.44, W, H)
         fig.text(0.18, Y(y - 0.09), pl["player"], fontsize=11.5, fontweight="bold", color=TXT, va="center")
-        fig.text(0.18, Y(y + 0.13), f"{pl['team']} · {D.ROLE_LABEL[pl['role']]}", fontsize=7.5, color=MUTED,
+        agetxt = "" if pd.isna(pl.get("age")) else f" · {int(pl['age'])} y/o"
+        fig.text(0.18, Y(y + 0.13), f"{pl['team']} · {D.ROLE_LABEL[pl['role']]}{agetxt}", fontsize=7.5, color=MUTED,
                  va="center")
         for k, v in (("A", q[X]), ("B", q[Yn]), ("k1", q["k1"]), ("k2", q["k2"])):
             v = 0 if pd.isna(v) else v
