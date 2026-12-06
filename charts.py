@@ -1,0 +1,446 @@
+"""Gráficos en matplotlib: informe de jugador, ranking de rol y cuadrante."""
+import io
+import os
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
+from matplotlib.offsetbox import AnnotationBbox, OffsetImage  # noqa: E402
+from matplotlib.patches import Circle, FancyBboxPatch, Rectangle, Wedge  # noqa: E402
+
+import data as D  # noqa: E402
+
+_FONT = os.path.join(os.path.dirname(__file__), "fonts", "BebasNeue-Regular.ttf")
+if os.path.exists(_FONT):
+    font_manager.fontManager.addfont(_FONT)
+    TITLE_FONT = font_manager.FontProperties(fname=_FONT).get_name()
+else:
+    TITLE_FONT = "DejaVu Sans"
+
+ROLE_NOUN = {"W": "winger", "ST": "striker", "CAM": "midfielder", "DM": "No. 6", "FB": "full-back",
+             "CB": "centre-back", "GK": "goalkeeper"}
+ORD = lambda n: f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"  # noqa: E731
+
+
+def _png(fig, bg):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor=bg, dpi=150)
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _img(fig, img, x, y, w_in, h_in, W, H):
+    """Imagen centrada en (x, y) en fracción de figura, tamaño en pulgadas."""
+    if img is None:
+        return
+    ax = fig.add_axes([x - w_in / W / 2, y - h_in / H / 2, w_in / W, h_in / H])
+    ax.set_zorder(5)
+    ax.imshow(img)
+    ax.set_aspect("equal", anchor="C")
+    ax.axis("off")
+
+
+def fmt_val(k, v):
+    if pd.isna(v):
+        return "–"
+    if k in D.PCT_KEYS:
+        return f"{v:.0f}%"
+    return f"{v:.2f}"
+
+
+# ============================================================================
+# 1. Informe de jugador (blanco, estilo Urbanski)
+# ============================================================================
+def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, headline, handle, crest):
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    uid = p.name
+    pil_def = D.pillars_for(pool)
+    groups = [(name, [k for k in ks if k in an["keys"]]) for name, ks in pil_def.items()]
+    groups = [(n, ks) for n, ks in groups if ks]
+    zr = an["zr"].sort_values(ascending=False)
+    rank = int((zr > zr[uid]).sum()) + 1
+    top = list(zr.index[:10])
+    extra = uid not in top
+    n_pool = len(pool_df)
+
+    W = 8.8
+    bars_h = 0.4 + sum(0.38 + 0.27 * len(ks) for _, ks in groups) + 0.95
+    rank_h = 1.97 + 0.37 * len(top) + (0.5 if extra else 0)
+    sim_h = (1.5 + 0.55 * len(sims)) if len(sims) else 0
+    H = 2.95 + bars_h + rank_h + sim_h + 0.85
+    fig = plt.figure(figsize=(W, H), facecolor="white")
+    Y = lambda y: 1 - y / H  # noqa: E731
+    INK, GREY, LIGHT, TRACK = "#1A1A1A", "#666666", "#AAAAAA", "#E8EDF5"
+
+    def hline(y, x0=0.07, x1=0.93, c="#BBBBBB", lw=1):
+        fig.add_artist(plt.Line2D([x0, x1], [Y(y), Y(y)], color=c, lw=lw))
+
+    # franja superior
+    fig.add_artist(Rectangle((0, Y(0.09)), 0.5, 0.09 / H, color=c1))
+    fig.add_artist(Rectangle((0.5, Y(0.09)), 0.5, 0.09 / H, color=c2))
+
+    # cabecera
+    _img(fig, crest(p["team_id"]), 0.112, Y(1.2), 0.95, 0.95, W, H)
+    x0 = 0.18
+    fig.text(x0, Y(0.95), p["player"], fontsize=27, fontweight="bold", color=INK)
+    sub = f"{p['team']}  |  {D.ROLE_LABEL[p['role']]}  |  {p['league']} {p['season']}".strip()
+    fig.text(x0, Y(1.3), sub, fontsize=12, color=GREY)
+    if pool == "GK":
+        figs = [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
+                ("Clean sheets", f"{int(p['cs_tot'])}"),
+                ("Save %", fmt_val("savepct", p.get("savepct"))),
+                ("Goals prev.", "–" if pd.isna(p.get("gp_tot")) else f"{p['gp_tot']:+.1f}"),
+                ("Z-Rating", f"{zr[uid]:.1f}")]
+        figs = [f for f in figs if f[1] != "–"]
+    else:
+        figs = [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
+                ("Goals", f"{int(p['goals_tot'])}"), ("Assists", f"{int(p['assists_tot'])}")]
+        if pd.notna(p.get("xg_tot")):
+            figs.append(("xG", f"{p['xg_tot']:.1f}"))
+        if pd.notna(p.get("xa_tot")):
+            figs.append(("xA", f"{p['xa_tot']:.1f}"))
+        figs.append(("Z-Rating", f"{zr[uid]:.1f}"))
+    step = min(0.105, 0.75 / len(figs))
+    for i, (k, v) in enumerate(figs):
+        fig.text(x0 + i * step, Y(1.88), v, fontsize=17, fontweight="bold", color=c1)
+        fig.text(x0 + i * step, Y(2.1), k.upper(), fontsize=7.5, color=GREY)
+    hline(2.4)
+
+    # titular
+    for i, line in enumerate(headline.split("\n")[:2]):
+        fig.text(0.07, Y(2.72 + i * 0.27), line, fontsize=12.5, style="italic", color=INK)
+
+    # barras
+    y = 2.95 + 0.4
+    bx0, bx1 = 0.36, 0.86
+    fig.text(0.345, Y(y - 0.12), "per 90", fontsize=8, color=GREY, ha="right")
+    fig.text(0.868, Y(y - 0.12), "pct", fontsize=8, color=GREY)
+    bars_top = y
+    for name, ks in groups:
+        y += 0.36
+        fig.text(0.07, Y(y), name.upper(), fontsize=8.5, fontweight="bold", color=GREY, va="center")
+        hline(y, 0.19, 0.845, "#DDDDDD", 0.8)
+        fig.text(0.868, Y(y), "PILLAR", fontsize=7, color=GREY, va="center")
+        pv = an["pillars"].loc[uid, name]
+        fig.text(0.92, Y(y), f"{pv:.0f}", fontsize=9.5, color=c1, fontweight="bold", va="center")
+        y += 0.02
+        for k in ks:
+            y += 0.27
+            v = an["pct"].loc[uid, k]
+            v = 0 if pd.isna(v) else v
+            fig.text(0.295, Y(y), D.LABEL[k], fontsize=10.5, color=INK, ha="right", va="center")
+            fig.text(0.345, Y(y), fmt_val(k, p[k]), fontsize=8.5, color=GREY, ha="right", va="center")
+            hh = 0.17 / H
+            fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), bx1 - bx0, hh, color=TRACK, zorder=1))
+            col = c2 if v >= 90 else c1
+            fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), (bx1 - bx0) * v / 100, hh, color=col, zorder=2))
+            fig.text(0.868, Y(y), f"{v:.0f}", fontsize=11, fontweight="bold",
+                     color=c2 if v >= 90 else INK, va="center")
+    y += 0.2
+    for t in (0, 25, 50, 75, 100):
+        xx = bx0 + (bx1 - bx0) * t / 100
+        fig.add_artist(plt.Line2D([xx, xx], [Y(y), Y(bars_top)], color="#CCCCCC", lw=0.6, ls=":", zorder=0))
+        fig.add_artist(plt.Line2D([xx, xx], [Y(y), Y(y + 0.05)], color="#999999", lw=0.8))
+        fig.text(xx, Y(y + 0.2), str(t), fontsize=8.5, color=GREY, ha="center")
+    fig.add_artist(plt.Line2D([bx0, bx1], [Y(y), Y(y)], color="#999999", lw=0.8))
+    fig.text(0.935, Y(y + 0.47), f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the {p['league']} "
+             f"(min. {minmin} mins). Red = top 10%.", fontsize=8.5, color=GREY, ha="right")
+    y += 0.75
+
+    # ranking Z-Rating
+    y += 0.3
+    hline(y)
+    y += 0.55
+    fig.text(0.07, Y(y), f"Z-Rating ranking: {p['league']}", fontsize=15, fontweight="bold", color=INK)
+    y += 0.3
+    fig.text(0.07, Y(y), f"{D.POOL_LABEL[pool]}, min. {minmin} mins. 50 = position average.",
+             fontsize=9, color=GREY)
+    y += 0.45
+    pcols = list(an["pillars"].columns)
+    pxs = [0.555 + i * 0.06 for i in range(len(pcols))]
+    for xx, c in zip(pxs, pcols):
+        fig.text(xx, Y(y), D.PILLAR_SHORT[c], fontsize=7.5, fontweight="bold", color=GREY, ha="center")
+    zx = 0.555 + len(pcols) * 0.06 + 0.005
+    fig.text(zx, Y(y), "Z-RATING", fontsize=7.5, fontweight="bold", color=GREY)
+    y += 0.12
+    zmax = zr.iloc[0]
+
+    def row(u, r, y):
+        me = u == uid
+        if me:
+            fig.add_artist(Rectangle((0.06, Y(y) - 0.17 / H), 0.88, 0.34 / H, color=TRACK, zorder=0))
+        q = pool_df.loc[u]
+        fig.text(0.07, Y(y), str(r), fontsize=11, fontweight="bold", color=c1 if me else GREY, va="center")
+        _img(fig, crest(q["team_id"]), 0.118, Y(y), 0.26, 0.26, W, H)
+        fig.text(0.145, Y(y), q["player"], fontsize=11, color=INK, va="center",
+                 fontweight="bold" if me else "normal")
+        fig.text(0.37, Y(y), q["team"], fontsize=9.5, color=GREY, va="center")
+        for xx, c in zip(pxs, pcols):
+            v = an["pillars"].loc[u, c]
+            fig.text(xx, Y(y), f"{v:.0f}", fontsize=10, ha="center", va="center",
+                     color=c2 if v >= 65 else (INK if v >= 50 else GREY))
+        z = zr[u]
+        wbar = 0.075 * max(0.05, (z - 30) / max(1, zmax - 30))
+        fig.add_artist(Rectangle((zx, Y(y) - 0.09 / H), wbar, 0.18 / H, color=c1, alpha=1 if me else 0.4))
+        fig.text(zx + wbar + 0.004, Y(y), f"{z:.1f}", fontsize=10, fontweight="bold", color=INK, va="center")
+
+    for i, u in enumerate(top, 1):
+        y += 0.37
+        row(u, i, y)
+    if extra:
+        y += 0.22
+        fig.text(0.5, Y(y), "···", fontsize=10, color=LIGHT, ha="center", va="center")
+        y += 0.28
+        row(uid, rank, y)
+    y += 0.25
+
+    # similares
+    if len(sims):
+        y += 0.3
+        hline(y)
+        y += 0.55
+        fig.text(0.07, Y(y), f"Most similar profiles in {sim_scope}", fontsize=15, fontweight="bold", color=INK)
+        y += 0.3
+        fig.text(0.07, Y(y), f"Same position, min. {minmin} mins. Cosine similarity across {n_sim_keys} "
+                 f"metrics, standardised within each league.", fontsize=9, color=GREY)
+        y += 0.2
+        for _, r in sims.iterrows():
+            y += 0.55
+            _img(fig, crest(r["team_id"]), 0.095, Y(y), 0.42, 0.42, W, H)
+            fig.text(0.14, Y(y - 0.08), r["player"], fontsize=13, fontweight="bold", color=INK)
+            fig.text(0.14, Y(y + 0.14), f"{r['team']}, {r['league']}", fontsize=9.5, color=GREY)
+            hh = 0.2 / H
+            fig.add_artist(Rectangle((0.53, Y(y) - hh / 2), 0.33, hh, color=TRACK))
+            fig.add_artist(Rectangle((0.53, Y(y) - hh / 2), 0.33 * r["sim"] / 100, hh, color=c1))
+            fig.text(0.868, Y(y), f"{r['sim']:.0f}", fontsize=12, fontweight="bold", color=INK, va="center")
+        y += 0.15
+
+    # pie
+    hline(H - 0.62)
+    fig.text(0.07, Y(H - 0.38), f"Data: FotMob, {p['updated']}. Per 90 unless stated. Made with Python & matplotlib.",
+             fontsize=7.5, color=GREY)
+    fig.text(0.07, Y(H - 0.2), f"Z-Rating: own z-score/pillar model vs {p['league']} players in the same "
+             f"position, 50 = average.", fontsize=7.5, color=GREY)
+    fig.text(0.93, Y(H - 0.3), handle, fontsize=10, fontweight="bold", color=INK, ha="right")
+    return _png(fig, "white")
+
+
+def auto_headline(p, an, pool):
+    uid = p.name
+    zr = an["zr"].sort_values(ascending=False)
+    rank = int((zr > zr[uid]).sum()) + 1
+    pil = an["pillars"].loc[uid]
+    best = pil.idxmax()
+    l1 = (f"Z-Rating {zr[uid]:.1f}: {ORD(rank)} of {len(zr)} {D.POOL_SHORT[pool]} in the {p['league']}.")
+    if pool == "GK":
+        l2 = f"Strongest pillar: {best.lower()} ({pil[best]:.0f}). {int(p['cs_tot'])} clean sheets in {p['matches']} games."
+    else:
+        ga = int(p["goals_tot"] + p["assists_tot"])
+        l2 = f"Strongest pillar: {best.lower()} ({pil[best]:.0f}). {ga} goal contributions in {p['matches']} games."
+    return l1 + "\n" + l2
+
+
+# ============================================================================
+# Estilo oscuro (ranking de rol y cuadrante)
+# ============================================================================
+BG, PANEL, TEAL, TXT, MUTED = "#0D1424", "#161F33", "#2EE6B0", "#F2F4F8", "#8D97AB"
+
+
+def _insights_box(fig, x0, x1, ytop, lines, Y, H):
+    h = 0.42 + 0.24 * len(lines)
+    fig.add_artist(FancyBboxPatch((x0, Y(ytop + h)), x1 - x0, h / H, boxstyle="round,pad=0,rounding_size=0.006",
+                                  fc=PANEL, ec="#26304A", lw=0.8))
+    fig.add_artist(Rectangle((x0, Y(ytop + h)), 0.005, h / H, color=TEAL))
+    fig.text(x0 + 0.02, Y(ytop + 0.24), "KEY INSIGHTS", fontsize=8, fontweight="bold", color=TEAL)
+    for i, l in enumerate(lines):
+        fig.text(x0 + 0.02, Y(ytop + 0.5 + i * 0.24), "•  " + l, fontsize=9, color=TXT)
+    return ytop + h
+
+
+def _formula(meta):
+    parts = []
+    for name in (meta["x"], meta["y"]):
+        w = meta["used"][name]
+        tot = sum(w.values()) or 1
+        parts.append(f"{name} = " + " · ".join(f"{D.LABEL[k]} {round(v / tot * 100)}%" for k, v in w.items()))
+    return ".  ".join(parts) + "."
+
+
+def role_insights_ranking(rs, df, meta, pool):
+    X, Yn = meta["x"], meta["y"]
+    r = rs.sort_values("Index", ascending=False)
+    b = r.index[0]
+    out = [f"{df.loc[b, 'player']} is the most complete {ROLE_NOUN[pool]}: {r.loc[b, X]:.0f} in {X} "
+           f"and {r.loc[b, Yn]:.0f} in {Yn}."]
+    t = r.head(10)
+    d = t[X] - t[Yn]
+    a, c = d.idxmax(), d.idxmin()
+    if d[a] >= 20:
+        out.append(f"{df.loc[a, 'player']} is strong in {X} ({t.loc[a, X]:.0f}) but low in {Yn} ({t.loc[a, Yn]:.0f}).")
+    if -d[c] >= 20:
+        out.append(f"{df.loc[c, 'player']} stands out in {Yn} ({t.loc[c, Yn]:.0f}) but lacks {X} ({t.loc[c, X]:.0f}).")
+    return out
+
+
+def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo, n=10):
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    r = rs.sort_values("Index", ascending=False).head(n)
+    X, Yn = meta["x"], meta["y"]
+    lines = role_insights_ranking(rs, df, meta, pool)
+    W = 9.2
+    H = 2.75 + 0.24 * len(lines) + 0.6 + 0.68 * len(r) + 0.85
+    fig = plt.figure(figsize=(W, H), facecolor=BG)
+    Y = lambda y: 1 - y / H  # noqa: E731
+    season = df["season"].dropna().iloc[0] if df["season"].notna().any() else ""
+
+    _img(fig, league_logo, 0.085, Y(0.72), 0.9, 0.9, W, H)
+    fig.text(0.155, Y(0.92), meta["title"].upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
+    fig.text(0.155, Y(1.22), f"{league} {season} · Complete "
+             f"{ROLE_NOUN[pool]} Index (0–100) = {X} + {Yn} · FotMob percentiles", fontsize=9, color=MUTED)
+    y = _insights_box(fig, 0.04, 0.9, 1.45, lines, Y, H)
+
+    cols = {"A": 0.53, "B": 0.61, "k1": 0.70, "k2": 0.78, "min": 0.86, "idx": 0.935}
+    y += 0.35
+    for (a, b, lab) in [("A", "B", "ROLE SCORE (0–100)"), ("k1", "k2", "PERCENTILE RANK")]:
+        xm = (cols[a] + cols[b]) / 2
+        fig.text(xm, Y(y), lab, fontsize=7, color=MUTED, ha="center")
+        fig.add_artist(plt.Line2D([cols[a] - 0.035, cols[b] + 0.035], [Y(y + 0.08)] * 2, color="#35405A", lw=0.8))
+    y += 0.35
+    heads = {"A": X, "B": Yn, "k1": f"{D.LABEL.get(meta['k1'], '')}", "k2": f"{D.LABEL.get(meta['k2'], '')}",
+             "min": "MINS", "idx": "INDEX"}
+    for k, t in heads.items():
+        words = t.upper().split()
+        if len(words) > 1 and k != "idx":
+            t = " ".join(words[: len(words) // 2]) + "\n" + " ".join(words[len(words) // 2:])
+        fig.text(cols[k], Y(y), t.upper(), fontsize=6.5, color=MUTED, ha="center", va="center", linespacing=1.2)
+    y += 0.05
+
+    for i, (u, q) in enumerate(r.iterrows(), 1):
+        y += 0.68
+        pl = df.loc[u]
+        top1 = i == 1
+        fig.add_artist(FancyBboxPatch((0.04, Y(y + 0.3)), 0.92, 0.6 / H, boxstyle="round,pad=0,rounding_size=0.008",
+                                      fc="#1A2740" if top1 else PANEL, ec=TEAL if top1 else "none", lw=1.2))
+        fig.text(0.075, Y(y), str(i), fontsize=22, color=TEAL if top1 else "#7F8AA3",
+                 fontfamily=TITLE_FONT, ha="center", va="center")
+        _img(fig, crest(pl["team_id"]), 0.135, Y(y), 0.44, 0.44, W, H)
+        fig.text(0.18, Y(y - 0.09), pl["player"], fontsize=11.5, fontweight="bold", color=TXT, va="center")
+        fig.text(0.18, Y(y + 0.13), f"{pl['team']} · {D.ROLE_LABEL[pl['role']]}", fontsize=7.5, color=MUTED,
+                 va="center")
+        for k, v in (("A", q[X]), ("B", q[Yn]), ("k1", q["k1"]), ("k2", q["k2"])):
+            v = 0 if pd.isna(v) else v
+            fig.text(cols[k], Y(y), f"{v:.0f}", fontsize=11.5, fontweight="bold", ha="center", va="center",
+                     color=TEAL if v >= 85 else TXT)
+        fig.text(cols["min"], Y(y), f"{pl['minutes']:,}", fontsize=10, color=MUTED, ha="center", va="center")
+        s = 0.46
+        ax = fig.add_axes([cols["idx"] - s / W / 2, Y(y) - s / H / 2, s / W, s / H])
+        ax.set_zorder(5)
+        ax.set_xlim(-1.2, 1.2)
+        ax.set_ylim(-1.2, 1.2)
+        ax.set_aspect("equal")
+        ax.axis("off")
+        ax.add_patch(Wedge((0, 0), 1, 0, 360, width=0.22, color="#2A3550"))
+        ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * q["Index"], 90, width=0.22, color=TEAL))
+        ax.text(0, 0, f"{q['Index']:.0f}", ha="center", va="center", fontsize=10, fontweight="bold", color=TXT)
+
+    fig.text(0.04, Y(H - 0.5), _formula(meta), fontsize=6.5, color=MUTED)
+    fig.text(0.04, Y(H - 0.3), f"Sample: {len(rs)} {D.POOL_SHORT[pool]} with ≥{minmin} mins in the {league}. "
+             f"Scores rescaled 0–100 (best = 100). Green = 85+. Data: FotMob.", fontsize=6.5, color=MUTED)
+    fig.text(0.96, Y(H - 0.3), handle, fontsize=8, color=TXT, ha="right", fontweight="bold")
+    return _png(fig, BG)
+
+
+def role_insights_quadrant(r, df, meta, pool):
+    X, Yn = meta["x"], meta["y"]
+    both = r[(r[X] >= 50) & (r[Yn] >= 50)]
+    names = ", ".join(df.loc[both.sort_values("Index", ascending=False).index[:4], "player"].map(
+        lambda s: s.split()[-1]))
+    out = [f"{len(both)} of {len(r)} {D.POOL_SHORT[pool]} do both" + (f": {names}." if len(both) else ".")]
+    d = r[Yn] - r[X]
+    a, c = d.idxmax(), d.idxmin()
+    out.append(f"Biggest profile gaps: {df.loc[a, 'player'].split()[-1]} is all {Yn.lower()} "
+               f"({r.loc[a, Yn]:.0f} vs {r.loc[a, X]:.0f}), {df.loc[c, 'player'].split()[-1]} all "
+               f"{X.lower()} ({r.loc[c, X]:.0f} vs {r.loc[c, Yn]:.0f}).")
+    rho = r[X].rank().corr(r[Yn].rank())
+    spec = int(((r[X] >= 50) ^ (r[Yn] >= 50)).sum())
+    link = "barely" if abs(rho) < 0.2 else "weakly" if abs(rho) < 0.4 else "moderately" if abs(rho) < 0.6 else "strongly"
+    out.append(f"{X} and {Yn.lower()} are {link} linked (Spearman ρ = {rho:.2f}); "
+               f"{spec} of {len(r)} are specialists in just one of them.")
+    return out
+
+
+def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=12):
+    """Todos los jugadores de la muestra; nombre solo en los n mejores por índice y los destacados."""
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    X, Yn = meta["x"], meta["y"]
+    r = rs.sort_values("Index", ascending=True)  # los mejores se dibujan encima
+    gap = rs[Yn] - rs[X]
+    labelled = set(rs.sort_values("Index", ascending=False).index[:n]) | set(highlight) | {gap.idxmax(), gap.idxmin()}
+    lines = role_insights_quadrant(rs, df, meta, pool)
+    W, H = 10, 10.8
+    fig = plt.figure(figsize=(W, H), facecolor=BG)
+    Y = lambda y: 1 - y / H  # noqa: E731
+    fig.text(0.05, Y(0.8), f"{X} vs {Yn}".upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
+    fig.text(0.05, Y(1.1), f"{league} {D.POOL_SHORT[pool]} · role scores 0–100 built from FotMob percentiles "
+             f"among the {len(rs)} players with ≥{minmin} mins", fontsize=9, color=MUTED)
+    ytop = _insights_box(fig, 0.05, 0.95, 1.3, lines, Y, H) + 0.25
+
+    ax = fig.add_axes([0.08, 0.075, 0.87, Y(ytop) - 0.075])
+    ax.set_facecolor(BG)
+    ax.set_xlim(-9, 109)
+    ax.set_ylim(-9, 109)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    quads = [((-6, 52), "#152340", f"{Yn}, lacks {X}", "#2F6FDB", "top"),
+             ((52, 52), "#0F2D2C", f"{X} + {Yn}", TEAL, "top"),
+             ((-6, -6), "#161D2D", "Low impact", "#56607A", "bottom"),
+             ((52, -6), "#2A1B25", f"{X}, little {Yn.lower()}", "#E8743B", "bottom")]
+    for (x0, y0), fc, lab, lc, pos in quads:
+        ax.add_patch(FancyBboxPatch((x0 + 1, y0 + 1), 52, 52, boxstyle="round,pad=0,rounding_size=2.5",
+                                    fc=fc, ec="none", zorder=0))
+        ty = y0 + 51 if pos == "top" else y0 + 3
+        ax.text(x0 + 27, ty, lab.upper(), ha="center", va="top" if pos == "top" else "bottom", fontsize=7,
+                fontweight="bold", color=BG if lc == TEAL else TXT, zorder=3,
+                bbox=dict(boxstyle="round,pad=0.35", fc=lc, ec="none"))
+    ax.axvline(50, color="#56607A", ls="--", lw=0.8, zorder=1)
+    ax.axhline(50, color="#56607A", ls="--", lw=0.8, zorder=1)
+    ax.set_xticks([0, 25, 50, 75, 100])
+    ax.set_yticks([0, 25, 50, 75, 100])
+    ax.tick_params(colors=MUTED, labelsize=9, length=0)
+    comp = lambda name: ", ".join(D.LABEL[k] if D.LABEL[k].startswith("x") else D.LABEL[k].lower()  # noqa: E731
+                                  for k in meta["used"][name])
+    ax.set_xlabel(f"{X.upper()} →  ({comp(X)})", color=TXT, fontsize=9.5, labelpad=8)
+    ax.set_ylabel(f"{Yn.upper()} →  ({comp(Yn)})", color=TXT, fontsize=9.5, labelpad=8)
+
+    placed = []
+    for u, q in r.iterrows():
+        pl = df.loc[u]
+        x, y = q[X], q[Yn]
+        hl, lab = u in highlight, u in labelled
+        scale = 1.25 if hl else (1 if lab else 0.7)
+        img = crest(pl["team_id"])
+        if img is not None:
+            oi = OffsetImage(np.asarray(img), zoom=(0.3 * 72 / img.size[1]) * scale, alpha=1 if lab else 0.55)
+            ax.add_artist(AnnotationBbox(oi, (x, y), frameon=False, zorder=5 if lab else 3))
+        else:
+            ax.add_patch(Circle((x, y), 1.6 * scale, color=TEAL if hl else "#9AA6C0", alpha=1 if lab else 0.5,
+                                zorder=5 if lab else 3))
+        if hl:
+            ax.add_patch(Circle((x, y), 3.2, fc="none", ec=TEAL, lw=1.6, zorder=4))
+        if not lab:
+            continue
+        name = pl["player"]
+        short = name if len(name) <= 16 else f"{name.split()[0][0]}. {name.split()[-1]}"
+        ly, va = y - 3.4, "top"
+        if any(abs(x - px) < 11 and abs(ly - py) < 3.5 for px, py in placed):
+            ly, va = y + 3.4, "bottom"
+        placed.append((x, ly))
+        ax.text(x, ly, short, ha="center", va=va, fontsize=8.5 if hl else 7.5, fontweight="bold",
+                color=TEAL if hl else TXT, zorder=7)
+    fig.text(0.05, 0.018, f"Sample: {len(rs)} {D.POOL_SHORT[pool]} (≥{minmin} mins) · names: top {n} by index · "
+             f"role scores rescaled 0–100 · Data: FotMob · {handle}", fontsize=7, color=MUTED)
+    return _png(fig, BG)

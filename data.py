@@ -1,0 +1,345 @@
+"""Carga de datos FotMob, roles por posición, percentiles, Z-Rating y similitud."""
+import os
+
+import numpy as np
+import pandas as pd
+
+RAW = "https://raw.githubusercontent.com/ddelgadom89"
+LOCAL = os.environ.get("DATA_LOCAL")  # pruebas en local con los repos clonados
+
+EK, CZ, SK, T5 = (f"{RAW}/fotmob-ekstraklasa/main/data", f"{RAW}/fotmob-czech-1liga/main/data",
+                  f"{RAW}/fotmob-slovakia/main/data/slovakia", f"{RAW}/fotmob-top5/main/data")
+
+# nombre -> archivos de jugadores de campo, porteros, posiciones, id FotMob, big five
+LEAGUES = {
+    "Ekstraklasa": dict(files=[f"{EK}/fotmob_attack_latest.csv", f"{EK}/fotmob_defence_latest.csv"],
+                        gk=f"{EK}/fotmob_gk_latest.csv", positions=None, fid=196, big5=False),
+    "Czech 1. liga": dict(files=[f"{CZ}/fotmob_attack_latest.csv", f"{CZ}/fotmob_defence_latest.csv"],
+                          gk=f"{CZ}/fotmob_gk_latest.csv", positions=f"{CZ}/positions.csv", fid=122, big5=False),
+    "Slovakia 1. liga": dict(files=[f"{SK}/fotmob_attack_latest.csv", f"{SK}/fotmob_defence_latest.csv"],
+                             gk=f"{SK}/fotmob_gk_latest.csv", positions=None, fid=176, big5=False),
+}
+for name, slug, fid in [("Premier League", "premier_league", 47), ("LaLiga", "laliga", 87),
+                        ("Serie A", "serie_a", 55), ("Bundesliga", "bundesliga", 54), ("Ligue 1", "ligue_1", 53)]:
+    LEAGUES[name] = dict(files=[f"{T5}/{slug}_players_latest.csv"], gk=f"{T5}/{slug}_gk_latest.csv",
+                         positions=f"{T5}/positions.csv", fid=fid, big5=True)
+MY_LEAGUES = [k for k, v in LEAGUES.items() if not v["big5"]]
+BIG5 = [k for k, v in LEAGUES.items() if v["big5"]]
+
+# --- posiciones -------------------------------------------------------------
+ROLE_LABEL = {"GK": "Goalkeeper", "CB": "Centre-back", "FB": "Full-back", "DM": "Defensive midfielder",
+              "CM": "Central midfielder", "AM": "Attacking midfielder", "W": "Winger", "ST": "Striker"}
+POOL_OF = {"GK": "GK", "CB": "CB", "FB": "FB", "DM": "DM", "CM": "CAM", "AM": "CAM", "W": "W", "ST": "ST"}
+POOL_LABEL = {"CAM": "Central & attacking midfielders", "W": "Wingers", "ST": "Strikers",
+              "DM": "Defensive midfielders", "FB": "Full-backs", "CB": "Centre-backs", "GK": "Goalkeepers"}
+POOL_SHORT = {"CAM": "central & attacking midfielders", "W": "wingers", "ST": "strikers",
+              "DM": "defensive midfielders", "FB": "full-backs", "CB": "centre-backs", "GK": "goalkeepers"}
+
+
+def role_of(code):
+    """Código FotMob (fila*10 + columna en la pizarra) -> rol."""
+    if pd.isna(code):
+        return None
+    c = int(code)
+    row, col = divmod(c, 10)
+    if row <= 1:
+        return "GK" if c == 11 else None
+    if row in (2, 3, 4, 5):
+        return "CB" if 3 <= col <= 7 and row != 5 else "FB"
+    if row == 6:
+        return "DM"
+    if row == 7:
+        return "CM" if 3 <= col <= 7 else "W"
+    if row in (8, 9):
+        return "AM" if 4 <= col <= 6 else "W"
+    if row == 10:
+        return "ST" if 4 <= col <= 6 else "W"
+    return "ST"
+
+
+# --- métricas ---------------------------------------------------------------
+# key: (etiqueta, columna, tipo)  tipo: tot -> total a p90 | p90 | pct (no se rellena)
+OUT_METRICS = {
+    "goals": ("Goals", "goals", "tot"), "xg": ("xG", "expected_goals", "tot"),
+    "shots": ("Shots", "total_scoring_att", "p90"), "sot": ("Shots on target", "ontarget_scoring_att", "p90"),
+    "box": ("Touches in box", "touches_in_opp_box", "p90"),
+    "assists": ("Assists", "goal_assist", "tot"), "xa": ("xA", "expected_assists", "tot"),
+    "chances": ("Chances created", "total_att_assist", "tot"),
+    "bigch": ("Big chances created", "big_chance_created", "tot"),
+    "drib": ("Successful dribbles", "won_contest", "p90"), "dribpct": ("Dribble success", "won_contest_sub", "pct"),
+    "passes": ("Accurate passes", "accurate_pass", "p90"), "passpct": ("Pass accuracy", "accurate_pass_sub", "pct"),
+    "long": ("Accurate long balls", "accurate_long_balls", "p90"),
+    "recov": ("Ball recoveries", "ball_recovery", "p90"), "tackles": ("Tackles", "total_tackle", "p90"),
+    "inter": ("Interceptions", "interception", "p90"), "clear": ("Clearances", "effective_clearance", "p90"),
+    "blocks": ("Blocks", "outfielder_block", "p90"), "poss3": ("Possession won, final third", "poss_won_att_3rd", "p90"),
+}
+GK_METRICS = {
+    "savepct": ("Save %", "_save_percentage", "pct"), "gp": ("Goals prevented", "_goals_prevented", "tot"),
+    "saves": ("Saves", "saves", "p90"), "gc": ("Goals conceded", "goals_conceded", "p90"),
+    "cspct": ("Clean sheet %", None, "pct"), "claims": ("High claims", "total_high_claim", "p90"),
+    "sweeper": ("Sweeper actions", "total_keeper_sweeper", "p90"), "gkpass": ("Accurate passes", "accurate_pass", "p90"),
+}
+INVERT = {"gc"}
+LABEL = {k: v[0] for k, v in {**OUT_METRICS, **GK_METRICS}.items()}
+PCT_KEYS = {k for k, v in {**OUT_METRICS, **GK_METRICS}.items() if v[2] == "pct"}
+
+DEF_STD = ["recov", "tackles", "inter", "poss3"]
+DEF_BACK = ["tackles", "inter", "clear", "blocks", "recov"]
+OUT_PILLARS = {"Attacking": ["goals", "xg", "shots", "box"], "Creating": ["assists", "xa", "chances", "bigch"],
+               "On the ball": ["drib", "passes", "passpct", "long"], "Defending": DEF_STD}
+GK_PILLARS = {"Shot stopping": ["savepct", "gp", "saves"], "Results": ["gc", "cspct"],
+              "Box & sweeping": ["claims", "sweeper"], "Distribution": ["gkpass"]}
+PILLAR_SHORT = {"Attacking": "ATT", "Creating": "CRE", "On the ball": "BALL", "Defending": "DEF",
+                "Shot stopping": "STOP", "Results": "RES", "Box & sweeping": "BOX", "Distribution": "DIST"}
+# peso de cada pilar en el Z-Rating según la posición (centrocampistas: media simple)
+WEIGHTS = {"CAM": [1, 1, 1, 1], "W": [.35, .3, .25, .1], "ST": [.5, .25, .15, .1], "DM": [.1, .2, .35, .35],
+           "FB": [.15, .25, .25, .35], "CB": [.1, .1, .3, .5], "GK": [.45, .25, .2, .1]}
+
+
+def pillars_for(pool):
+    if pool == "GK":
+        return GK_PILLARS
+    p = dict(OUT_PILLARS)
+    if pool in ("CB", "FB"):
+        p["Defending"] = DEF_BACK
+    return p
+
+
+# --- carga ------------------------------------------------------------------
+def _read(url):
+    if not url:
+        return None
+    path = url
+    if LOCAL:
+        rel = url.replace(RAW + "/", "")
+        repo, rest = rel.split("/main/", 1)
+        path = os.path.join(LOCAL, repo, rest)
+        if not os.path.exists(path):
+            return None
+    try:
+        return pd.read_csv(path)
+    except Exception:
+        return None
+
+
+def _num(raw, col):
+    return raw[col] if col and col in raw else pd.Series(np.nan, index=raw.index)
+
+
+def _metrics(raw, spec):
+    out = {}
+    mins = raw["minutes"].clip(lower=1)
+    for key, (_, col, kind) in spec.items():
+        s = _num(raw, col).astype(float)
+        if kind != "pct" and s.notna().any():
+            s = s.fillna(0)  # FotMob no lista a quien no llega al top -> 0
+        if kind == "tot":
+            s = s / mins * 90
+        out[key] = s
+    return pd.DataFrame(out, index=raw.index)
+
+
+def season_of(date):
+    try:
+        d = pd.Timestamp(date)
+        y = d.year if d.month >= 7 else d.year - 1
+        return f"{y}/{(y + 1) % 100:02d}"
+    except Exception:
+        return ""
+
+
+def load_league(name, cfg):
+    """-> (jugadores de campo, porteros) con columnas comunes y métricas."""
+    frames = [f for f in (_read(u) for u in cfg["files"]) if f is not None]
+    if not frames:
+        return None, None
+    raw = frames[0]
+    for f in frames[1:]:
+        new = [c for c in f.columns if c not in raw.columns or c == "player_id"]
+        raw = raw.merge(f[new], on="player_id", how="outer")
+        for c in ("player", "team_id", "team", "minutes", "matches", "position", "grupo", "fecha"):
+            if c in f.columns and c in raw.columns and c != "player_id":
+                raw[c] = raw[c].fillna(raw["player_id"].map(f.drop_duplicates("player_id").set_index("player_id")[c]))
+    if "position" not in raw:
+        raw["position"] = np.nan
+    pos = _read(cfg["positions"])
+    if pos is not None and "position" in pos:
+        raw["position"] = raw["position"].fillna(raw["player_id"].map(pos.drop_duplicates("player_id")
+                                                                      .set_index("player_id")["position"]))
+    updated = str(raw["fecha"].max()) if "fecha" in raw else ""
+
+    gkraw = _read(cfg["gk"])
+    gk_ids = set(gkraw["player_id"]) if gkraw is not None else set()
+
+    base_cols = ["player_id", "player", "team_id", "team", "minutes", "matches"]
+    out = raw[base_cols].copy()
+    out["position"] = raw["position"]
+    out["role"] = out["position"].map(role_of)
+    out["pos_est"] = False
+    out["rating"] = _num(raw, "rating")
+    out["goals_tot"] = _num(raw, "goals").fillna(0)
+    out["assists_tot"] = _num(raw, "goal_assist").fillna(0)
+    out["xg_tot"] = _num(raw, "expected_goals")
+    out["xa_tot"] = _num(raw, "expected_assists")
+    out = pd.concat([out, _metrics(raw, OUT_METRICS)], axis=1)
+    out = out[(out["role"] != "GK") & ~out["player_id"].isin(gk_ids)]
+
+    gk = None
+    if gkraw is not None and len(gkraw):
+        gk = gkraw[base_cols].copy()
+        gk["position"], gk["role"], gk["pos_est"] = 11, "GK", False
+        gk["rating"] = _num(gkraw, "rating")
+        gk["cs_tot"] = _num(gkraw, "clean_sheet").fillna(0)
+        gk["gp_tot"] = _num(gkraw, "_goals_prevented")
+        m = _metrics(gkraw, GK_METRICS)
+        m["cspct"] = gk["cs_tot"] / gkraw["matches"].clip(lower=1) * 100
+        gk = pd.concat([gk, m], axis=1)
+    for d in (out, gk):
+        if d is not None:
+            d["league"], d["updated"], d["season"] = name, updated, season_of(updated)
+            d["big5"] = cfg["big5"]
+    return out, gk
+
+
+def estimate_roles(df):
+    """Para jugadores sin posición: rol de los 7 vecinos más parecidos entre los que sí la tienen.
+    Solo hace falta hasta que el repo tenga data/positions.csv."""
+    feats_all = ["goals", "xg", "shots", "sot", "box", "chances", "bigch", "assists", "xa", "drib", "dribpct",
+                 "passes", "passpct", "long", "recov", "tackles", "inter", "clear", "blocks", "poss3"]
+    Z = df[feats_all].astype(float).groupby(df["league"]).transform(
+        lambda s: (s - s.mean()) / (s.std() or 1))
+    known = df["role"].notna() & (df["minutes"] >= 300)
+    for lg in df.loc[df["role"].isna(), "league"].unique():
+        miss = df["role"].isna() & (df["league"] == lg)
+        feats = [f for f in feats_all if df.loc[df["league"] == lg, f].notna().any()]
+        lab = known.copy()
+        for f in feats:  # solo ligas de referencia con todas esas métricas
+            lab &= df.groupby("league")[f].transform(lambda s: s.notna().any())
+        if not lab.any():
+            continue
+        A, B = Z.loc[lab, feats].fillna(0).to_numpy(), Z.loc[miss, feats].fillna(0).to_numpy()
+        roles = df.loc[lab, "role"].to_numpy()
+        d = ((B[:, None, :] - A[None, :, :]) ** 2).sum(-1)
+        nn = np.argsort(d, axis=1)[:, :7]
+        df.loc[miss, "role"] = [pd.Series(roles[r]).mode().iloc[0] for r in nn]
+        df.loc[miss, "pos_est"] = True
+    return df
+
+
+def load_all():
+    outs, gks = [], []
+    for name, cfg in LEAGUES.items():
+        o, g = load_league(name, cfg)
+        if o is not None:
+            outs.append(o)
+        if g is not None:
+            gks.append(g)
+    out = estimate_roles(pd.concat(outs, ignore_index=True))
+    gk = pd.concat(gks, ignore_index=True) if gks else pd.DataFrame()
+    df = pd.concat([out, gk], ignore_index=True)
+    df["pool"] = df["role"].map(POOL_OF)
+    df = df[df["pool"].notna()].copy()
+    df["minutes"] = df["minutes"].fillna(0).astype(int)
+    df["matches"] = df["matches"].fillna(0).astype(int)
+    df["uid"] = df["league"] + ":" + df["player_id"].astype(str)
+    return df.set_index("uid")
+
+
+# --- análisis ---------------------------------------------------------------
+def metric_keys(pool):
+    return list(GK_METRICS) if pool == "GK" else list(OUT_METRICS)
+
+
+def has_data(df, keys):
+    return [k for k in keys if k in df and df[k].notna().any() and df[k].nunique() > 1]
+
+
+def analyze(pool_df, pool):
+    """Percentiles, z, pilares y Z-Rating dentro de un grupo (misma liga y posición)."""
+    keys = has_data(pool_df, metric_keys(pool))
+    X = pool_df[keys].astype(float)
+    pct = X.rank(pct=True) * 100
+    z = (X - X.mean()) / X.std(ddof=0).replace(0, np.nan)
+    for k in keys:
+        if k in INVERT:
+            pct[k] = 100 - pct[k] + 100 / len(X)
+            z[k] = -z[k]
+    z = z.clip(-3, 3)
+    pil = {}
+    for name, ks in pillars_for(pool).items():
+        ks = [k for k in ks if k in keys]
+        if ks:
+            pil[name] = 50 + 10 * z[ks].mean(axis=1, skipna=True).fillna(0)
+    pil = pd.DataFrame(pil, index=pool_df.index)
+    w = dict(zip(pillars_for(pool), WEIGHTS[pool]))
+    ww = np.array([w[c] for c in pil.columns], dtype=float)
+    zr = (pil.to_numpy() * ww).sum(axis=1) / ww.sum()
+    return dict(keys=keys, pct=pct, z=z, pillars=pil, zr=pd.Series(zr, index=pool_df.index))
+
+
+def league_pool(df, league, pool, minmin):
+    return df[(df["league"] == league) & (df["pool"] == pool) & (df["minutes"] >= minmin)]
+
+
+def similar(df, uid, pool, minmin, leagues, n=5):
+    """Similitud coseno con las métricas estandarizadas dentro de cada liga."""
+    me = df.loc[uid]
+    cand = df[(df["league"].isin(set(leagues) | {me["league"]})) & (df["pool"] == pool) & (df["minutes"] >= minmin)]
+    own = has_data(cand[cand["league"] == me["league"]], metric_keys(pool))
+    keys = [k for k in own if all(cand.loc[cand["league"] == lg, k].notna().any()
+                                  for lg in cand["league"].unique())]
+    Z = cand[keys].astype(float).groupby(cand["league"]).transform(
+        lambda s: (s - s.mean()) / (s.std(ddof=0) or 1)).fillna(0)
+    for k in keys:
+        if k in INVERT:
+            Z[k] = -Z[k]
+    v = Z.loc[uid].to_numpy()
+    M = Z.to_numpy()
+    sim = M @ v / (np.linalg.norm(M, axis=1) * np.linalg.norm(v) + 1e-9)
+    res = cand.assign(sim=np.clip(sim * 100, 0, 100))
+    res = res[(res.index != uid) & (res["league"].isin(leagues))]
+    return res.sort_values("sim", ascending=False).head(n), len(keys)
+
+
+# --- roles (rankings tipo "Complete wingers") ----------------------------------
+# pool -> (título, (nombre eje X, {métrica: peso}, descripción), (eje Y ...))
+ROLES = {
+    "W": ("Complete wingers", ("Box threat", {"xg": .35, "box": .25, "xa": .2, "chances": .2}),
+          ("Beats his man", {"drib": .6, "dribpct": .4})),
+    "ST": ("Complete strikers", ("Finishing", {"goals": .35, "xg": .3, "sot": .2, "shots": .15}),
+           ("Link-up", {"xa": .3, "chances": .3, "passes": .2, "drib": .2})),
+    "CAM": ("Complete midfielders", ("Creation", {"xa": .3, "chances": .3, "bigch": .2, "assists": .2}),
+            ("Ball progression", {"passes": .3, "long": .25, "drib": .25, "passpct": .2})),
+    "DM": ("Complete No. 6s", ("Ball winning", {"tackles": .3, "inter": .3, "recov": .25, "poss3": .15}),
+           ("Distribution", {"passes": .4, "passpct": .3, "long": .3})),
+    "FB": ("Complete full-backs", ("Defending", {"tackles": .3, "inter": .25, "recov": .25, "clear": .2}),
+           ("Attacking", {"chances": .35, "xa": .25, "drib": .2, "box": .2})),
+    "CB": ("Complete centre-backs", ("Defending", {"clear": .3, "inter": .25, "tackles": .25, "blocks": .2}),
+           ("On the ball", {"passes": .4, "passpct": .3, "long": .3})),
+    "GK": ("Complete goalkeepers", ("Shot stopping", {"savepct": .4, "gp": .4, "saves": .2}),
+           ("Command of the box", {"claims": .5, "sweeper": .5})),
+}
+
+
+def _minmax(s):
+    lo, hi = s.min(), s.max()
+    return (s - lo) / (hi - lo) * 100 if hi > lo else s * 0 + 50
+
+
+def role_scores(pool_df, pool):
+    title, (xa, xw), (ya, yw) = ROLES[pool]
+    an = analyze(pool_df, pool)
+    pct = an["pct"]
+    used = {}
+    out = pd.DataFrame(index=pool_df.index)
+    for name, w in ((xa, xw), (ya, yw)):
+        w = {k: v for k, v in w.items() if k in pct}
+        used[name] = w
+        tot = sum(w.values())
+        out[name] = _minmax(sum(pct[k].fillna(50) * v for k, v in w.items()) / tot) if w else 50
+    out["Index"] = _minmax((out[xa] + out[ya]) / 2)
+    k1 = max(used[xa], key=used[xa].get) if used[xa] else None
+    k2 = max(used[ya], key=used[ya].get) if used[ya] else None
+    out["k1"] = pct[k1] if k1 else np.nan
+    out["k2"] = pct[k2] if k2 else np.nan
+    return out.round(0), dict(title=title, x=xa, y=ya, used=used, k1=k1, k2=k2)
