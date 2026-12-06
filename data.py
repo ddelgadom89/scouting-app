@@ -23,6 +23,12 @@ for name, slug, fid in [("Premier League", "premier_league", 47), ("LaLiga", "la
                         ("Serie A", "serie_a", 55), ("Bundesliga", "bundesliga", 54), ("Ligue 1", "ligue_1", 53)]:
     LEAGUES[name] = dict(files=[f"{T5}/{slug}_players_latest.csv"], gk=f"{T5}/{slug}_gk_latest.csv",
                          positions=f"{T5}/positions.csv", fid=fid, big5=True)
+LG = f"{RAW}/fotmob-ligas/main/data"
+for name, slug, fid in [("Serie B", "serie_b", 86), ("LaLiga 2", "laliga2", 140), ("Liga Portugal", "primeira_liga", 61),
+                        ("Eliteserien", "eliteserien", 59), ("Allsvenskan", "allsvenskan", 67),
+                        ("Superligaen", "superligaen", 46), ("Veikkausliiga", "veikkausliiga", 51)]:
+    LEAGUES[name] = dict(files=[f"{LG}/{slug}/players_latest.csv"], gk=f"{LG}/{slug}/gk_latest.csv",
+                         positions=f"{LG}/positions.csv", fid=fid, big5=False)
 MY_LEAGUES = [k for k, v in LEAGUES.items() if not v["big5"]]
 BIG5 = [k for k, v in LEAGUES.items() if v["big5"]]
 
@@ -194,9 +200,12 @@ def load_league(name, cfg):
         m = _metrics(gkraw, GK_METRICS)
         m["cspct"] = gk["cs_tot"] / gkraw["matches"].clip(lower=1) * 100
         gk = pd.concat([gk, m], axis=1)
+    season = season_of(updated)
+    if "season" in raw and raw["season"].notna().any():
+        season = str(raw["season"].dropna().iloc[0]).replace("/20", "/")  # 2026/2027 -> 2026/27
     for d in (out, gk):
         if d is not None:
-            d["league"], d["updated"], d["season"] = name, updated, season_of(updated)
+            d["league"], d["updated"], d["season"] = name, updated, season
             d["big5"] = cfg["big5"]
     return out, gk
 

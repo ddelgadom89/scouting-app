@@ -112,7 +112,7 @@ with tab1:
     big5 = [lg for lg in D.BIG5 if lg in set(df["league"])]
     if big5:
         scopes["Big five"] = (big5, "the big five leagues")
-    scopes["Mis ligas"] = (leagues, "Ekstraklasa, Czech & Slovak leagues")
+    scopes["Mis ligas"] = (leagues, "my scouting leagues")
     scopes["Todas"] = (leagues + big5, "all leagues")
     scope = c2_.radio("Perfiles similares en", list(scopes), horizontal=True)
     sim_leagues, sim_name = scopes[scope]
