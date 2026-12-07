@@ -56,7 +56,7 @@ def fmt_val(k, v):
 # 1. Informe de jugador (blanco, estilo Urbanski)
 # ============================================================================
 def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, headline, handle, crest,
-           w_profile=0.7):
+           w_profile=0.7, padj=False):
     plt.rcParams.update({"font.family": "DejaVu Sans"})
     uid = p.name
     pil_def = D.pillars_for(pool)
@@ -249,7 +249,8 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
 
     # pie
     hline(H - 0.62)
-    fig.text(0.07, Y(H - 0.38), f"Data: FotMob, {p['updated']}. Per 90 unless stated. Made with Python & matplotlib.",
+    adjtxt = " Defensive actions possession-adjusted." if padj and pool != "GK" else ""
+    fig.text(0.07, Y(H - 0.38), f"Data: FotMob, {p['updated']}. Per 90 unless stated.{adjtxt} Made with Python & matplotlib.",
              fontsize=7.5, color=GREY)
     fig.text(0.07, Y(H - 0.2), f"Z-Rating: own z-score/pillar model vs {p['league']} players in the same "
              f"position, 50 = average.", fontsize=7.5, color=GREY)

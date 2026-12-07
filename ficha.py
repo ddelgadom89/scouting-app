@@ -120,8 +120,21 @@ def value_card(p):
       </div></div>"""
 
 
-def bar_row(name, score, value_txt=""):
-    return f"""<div class="fx-row"><div class="n">{esc(name)}</div><div class="v">{value_txt}</div>
+def flag_html(fl):
+    """Flechas de contexto: ↑ favorecida por el estilo del equipo, ↓ penalizada."""
+    if not fl:
+        return ""
+    net = sum(d for d, _ in fl)
+    tip = esc(" | ".join(t for _, t in fl))
+    if net > 0:
+        return f' <span title="{tip}" style="color:#E07B39; font-weight:800; cursor:help">↑</span>'
+    if net < 0:
+        return f' <span title="{tip}" style="color:#3B82C4; font-weight:800; cursor:help">↓</span>'
+    return f' <span title="{tip}" style="color:{MUTED}; font-weight:800; cursor:help">↕</span>'
+
+
+def bar_row(name, score, value_txt="", flag=""):
+    return f"""<div class="fx-row"><div class="n">{esc(name)}{flag}</div><div class="v">{value_txt}</div>
       <div class="fx-bar"><div style="width:{max(2, score):.0f}%; background:{color(score)}"></div></div>
       <div class="s">{score:.0f}</div></div>"""
 

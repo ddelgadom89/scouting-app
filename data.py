@@ -14,10 +14,10 @@ EK, CZ, SK, T5 = (f"{RAW}/fotmob-ekstraklasa/main/data", f"{RAW}/fotmob-czech-1l
 LEAGUES = {
     "Ekstraklasa": dict(files=[f"{EK}/fotmob_attack_latest.csv", f"{EK}/fotmob_defence_latest.csv"],
                         gk=f"{EK}/fotmob_gk_latest.csv", positions=f"{EK}/positions.csv", fid=196, big5=False,
-                        lineups=EK, lkey="ekstraklasa"),
+                        lineups=EK, lkey="ekstraklasa", teams=f"{EK}/fotmob_teams_latest.csv"),
     "Czech 1. liga": dict(files=[f"{CZ}/fotmob_attack_latest.csv", f"{CZ}/fotmob_defence_latest.csv"],
                           gk=f"{CZ}/fotmob_gk_latest.csv", positions=f"{CZ}/positions.csv", fid=122, big5=False,
-                          lineups=CZ, lkey="czech"),
+                          lineups=CZ, lkey="czech", teams=f"{CZ}/fotmob_teams_latest.csv"),
     "Slovakia 1. liga": dict(files=[f"{SK}/fotmob_attack_latest.csv", f"{SK}/fotmob_defence_latest.csv"],
                              gk=f"{SK}/fotmob_gk_latest.csv",
                              positions=f"{RAW}/fotmob-slovakia/main/data/positions.csv", fid=176, big5=False,
@@ -32,7 +32,8 @@ for name, slug, fid in [("Serie B", "serie_b", 86), ("LaLiga 2", "laliga2", 140)
                         ("Eliteserien", "eliteserien", 59), ("Allsvenskan", "allsvenskan", 67),
                         ("Superligaen", "superligaen", 46), ("Veikkausliiga", "veikkausliiga", 51)]:
     LEAGUES[name] = dict(files=[f"{LG}/{slug}/players_latest.csv"], gk=f"{LG}/{slug}/gk_latest.csv",
-                         positions=f"{LG}/positions.csv", fid=fid, big5=False, lineups=LG, lkey=slug)
+                         positions=f"{LG}/positions.csv", fid=fid, big5=False, lineups=LG, lkey=slug,
+                         teams=f"{LG}/{slug}/teams_latest.csv")
 MY_LEAGUES = [k for k, v in LEAGUES.items() if not v["big5"]]
 BIG5 = [k for k, v in LEAGUES.items() if v["big5"]]
 
@@ -254,12 +255,16 @@ def load_league(name, cfg):
         m = _metrics(gkraw, GK_METRICS)
         m["cspct"] = gk["cs_tot"] / gkraw["matches"].clip(lower=1) * 100
         gk = pd.concat([gk, m], axis=1)
+    teams = _read(cfg.get("teams"))
+    team_poss = (teams.drop_duplicates("team_id").set_index("team_id")["possession_percentage"]
+                 if teams is not None and "possession_percentage" in teams else None)
     season = season_of(updated)
     if "season" in raw and raw["season"].notna().any():
         season = str(raw["season"].dropna().iloc[0]).replace("/20", "/")  # 2026/2027 -> 2026/27
     for d in (out, gk):
         if d is not None:
             d["league"], d["updated"], d["season"] = name, updated, season
+            d["team_poss"] = d["team_id"].map(team_poss) if team_poss is not None else np.nan
             d["formation"], d["formation_share"], d["formation_n"] = None, np.nan, np.nan
             if tf is not None:
                 d["formation"] = d["team_id"].map(tf["formation"])
@@ -293,6 +298,39 @@ def estimate_roles(df):
         df.loc[miss, "pos_est"] = True
         df.loc[miss, "pos_src"] = "est"
     return df
+
+
+# --- ajuste por posesión --------------------------------------------------------
+PADJ_KEYS = ["tackles", "inter", "recov", "clear", "blocks", "poss3"]
+
+
+def possession_adjust(df):
+    """Acciones defensivas ajustadas por posesión: valor × 50 / posesión del rival.
+    Un equipo con 60 % de posesión defiende menos minutos: sus jugadores se multiplican por 1,25."""
+    out = df.copy()
+    f = 50 / (100 - out["team_poss"])
+    f = f.where(out["team_poss"].notna() & (out["pool"] != "GK"), 1.0)
+    for k in PADJ_KEYS:
+        out[k] = out[k] * f
+    return out
+
+
+def team_context(league):
+    """Rankings de estilo de cada equipo a partir del archivo de equipos de FotMob (1 = el valor más alto)."""
+    cfg = LEAGUES.get(league, {})
+    t = _read(cfg.get("teams"))
+    if t is None:
+        return None
+    t = t.drop_duplicates("team_id").set_index("team")
+    cols = {"possession": "possession_percentage", "crosses": "accurate_cross", "long balls": "accurate_long_balls",
+            "press": "poss_won_att_3rd", "set pieces": "set_piece_goals", "box": "touches_in_opp_box",
+            "xg": "expected_goals", "conceded": "expected_goals_conceded"}
+    if "expected_goals_conceded" not in t:
+        cols["conceded"] = "goals_conceded_match"
+    if "expected_goals" not in t:
+        cols["xg"] = "goals_match"
+    r = pd.DataFrame({k: t[c].rank(ascending=False, method="min") for k, c in cols.items() if c in t}).T
+    return r
 
 
 def load_all():

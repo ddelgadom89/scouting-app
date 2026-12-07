@@ -78,8 +78,8 @@ def club_colors(img, default=("#0B3D91", "#D0202E")):
 
 
 # ---------------------------------------------------------------------------
-df = load(_DATA_VERSION)
-leagues = [lg for lg in D.MY_LEAGUES if lg in set(df["league"])]
+df_raw = load(_DATA_VERSION)
+leagues = [lg for lg in D.MY_LEAGUES if lg in set(df_raw["league"])]
 pools = ["CAM", "W", "ST", "DM", "FB", "CB", "GK"]
 
 with st.sidebar:
@@ -88,6 +88,14 @@ with st.sidebar:
     plabel = st.selectbox("Posición", [D.POOL_LABEL[p] for p in pools])
     pool = pools[[D.POOL_LABEL[p] for p in pools].index(plabel)]
     minmin = st.slider("Minutos mínimos", 0, 1500, 540, step=90)
+    padj = st.toggle("Ajustar acciones defensivas por posesión", value=True,
+                     help="Entradas, intercepciones, recuperaciones, despejes, bloqueos y balones ganados arriba "
+                          "× 50 / posesión del rival. Así no salen inflados los defensores de equipos que defienden mucho.")
+    has_poss = df_raw.loc[df_raw["league"] == league, "team_poss"].notna().any()
+    if padj and not has_poss:
+        st.caption("Sin datos de posesión para esta liga: se usan los valores sin ajustar.")
+    df = D.possession_adjust(df_raw) if padj else df_raw
+    padj_on = padj and has_poss
     styles = st.session_state.setdefault("styles", {})
     up = st.file_uploader(f"Estilo de equipos · {league} (CSV, opcional)", type="csv", key=f"style_{league}",
                           help="Rankings por métrica: métricas en filas, equipos en columnas (1 = primero de la liga).")
@@ -167,7 +175,8 @@ with tab1:
     headline = st.text_area("Titular", C.auto_headline(p, an, pool), height=68)
     c1, c2 = (mc1, mc2) if cmode == "Manual" else club_colors(crest(p["team_id"]))
     with st.spinner("Dibujando informe…"):
-        png = C.report(p, an, pdf, sims, nk, sim_name, pool, minmin, c1, c2, headline, handle, crest, wp)
+        png = C.report(p, an, pdf, sims, nk, sim_name, pool, minmin, c1, c2, headline, handle, crest, wp,
+                       padj=padj_on)
     st.image(png, width="stretch")
     st.download_button("Descargar PNG", png, f"{p['player'].replace(' ', '_')}_report.png", "image/png")
 
@@ -184,6 +193,8 @@ with tabF:
     k2.markdown(F.stats_card(p, zr[uid], rank, len(zr), pool), unsafe_allow_html=True)
     k3.markdown(F.value_card(p), unsafe_allow_html=True)
     st.write("")
+    ranks = S.factor_ranks(p["team"], styles.get(league), D.team_context(league))
+    flags, notes = S.context(pool, p["team"], ranks, padj_on)
     left, right = st.columns([2, 1])
     with left:
         ps = F.pillar_scores(an, uid)
@@ -197,11 +208,15 @@ with tabF:
             if not ks or name not in an["pillars"]:
                 continue
             with st.expander(f"{name} · {ps[name]:.0f}"):
-                st.markdown("".join(F.bar_row(D.LABEL[k], an["pct"].loc[uid, k], C.fmt_val(k, p[k])) for k in ks)
+                st.markdown("".join(F.bar_row(D.LABEL[k] + (" (adj.)" if padj_on and k in D.PADJ_KEYS else ""),
+                                              an["pct"].loc[uid, k], C.fmt_val(k, p[k]), F.flag_html(flags.get(k)))
+                                    for k in ks)
                             + '<div class="fx-note">Per 90 unless stated · percentile vs same group</div>',
                             unsafe_allow_html=True)
     with right:
         st.markdown(F.pitch(p), unsafe_allow_html=True)
+    st.write("")
+    st.markdown(S.context_card(notes, padj_on), unsafe_allow_html=True)
     st.write("")
     style_html = S.card(styles[league], p["team"]) if league in styles else None
     if style_html:
