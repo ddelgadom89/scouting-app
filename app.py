@@ -12,6 +12,7 @@ from PIL import Image
 import charts as C
 import data as D
 import ficha as F
+import style as S
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
@@ -87,6 +88,16 @@ with st.sidebar:
     plabel = st.selectbox("Posición", [D.POOL_LABEL[p] for p in pools])
     pool = pools[[D.POOL_LABEL[p] for p in pools].index(plabel)]
     minmin = st.slider("Minutos mínimos", 0, 1500, 540, step=90)
+    styles = st.session_state.setdefault("styles", {})
+    up = st.file_uploader(f"Estilo de equipos · {league} (CSV, opcional)", type="csv", key=f"style_{league}",
+                          help="Rankings por métrica: métricas en filas, equipos en columnas (1 = primero de la liga).")
+    if up is not None:
+        try:
+            styles[league] = S.parse(up.getvalue())
+        except Exception as e:  # noqa: BLE001
+            st.error(f"No he podido leer el CSV: {e}")
+    if league in styles:
+        st.caption(f"Estilo cargado: {styles[league].shape[0]} métricas · {styles[league].shape[1]} equipos")
     has_age = df["age"].notna().any()
     if has_age:
         amin, amax = st.slider("Edad", 15, 40, (15, 40))
@@ -192,7 +203,15 @@ with tabF:
     with right:
         st.markdown(F.pitch(p), unsafe_allow_html=True)
     st.write("")
-    st.markdown(F.similar_card(sims), unsafe_allow_html=True)
+    style_html = S.card(styles[league], p["team"]) if league in styles else None
+    if style_html:
+        s1, s2 = st.columns([1.25, 1])
+        s1.markdown(style_html, unsafe_allow_html=True)
+        s2.markdown(F.similar_card(sims), unsafe_allow_html=True)
+    else:
+        if league in styles:
+            st.caption(f"No encuentro a {p['team']} en el CSV de estilo.")
+        st.markdown(F.similar_card(sims), unsafe_allow_html=True)
 
 # --- Rol y cuadrante -----------------------------------------------------------
 with tab2:
@@ -267,3 +286,10 @@ with tab3:
                                                                       max_value=100, format="%d") for k in show})
     st.dataframe(t, column_config=cfg, hide_index=True, width="stretch", height=620)
     st.download_button("Descargar CSV", t.to_csv(index=False).encode(), f"{league}_{pool}.csv", "text/csv")
+    if league in styles:
+        with st.expander(f"Estilo de equipos · {league}"):
+            sty = styles[league]
+            n = int(sty.max().max())
+            st.dataframe(sty.style.background_gradient(cmap="RdYlGn_r", vmin=1, vmax=n).format("{:.0f}"),
+                         width="stretch", height=min(40 + 35 * len(sty), 700))
+            st.caption("Ranking en la liga (1 = primero en esa métrica).")
