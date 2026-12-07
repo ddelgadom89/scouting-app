@@ -84,7 +84,13 @@ def club_colors(img, default=("#0B3D91", "#D0202E")):
 
 
 # ---------------------------------------------------------------------------
+REQUIRED = ["team_poss", "pos_breakdown", "age", "formation", "pos_share"]
+if st.sidebar.button("↻ Recargar datos", help="Vuelve a leer los CSV de GitHub"):
+    st.cache_data.clear()
 df_raw = load(_DATA_VERSION)
+if any(c not in df_raw.columns for c in REQUIRED):  # caché de una versión antigua: se limpia sola
+    st.cache_data.clear()
+    df_raw = load(_DATA_VERSION)
 leagues = [lg for lg in D.MY_LEAGUES if lg in set(df_raw["league"])]
 pools = ["CAM", "W", "ST", "DM", "FB", "CB", "GK"]
 
@@ -124,9 +130,6 @@ with st.sidebar:
     if cmode == "Manual":
         mc1 = st.color_picker("Principal", "#0B3D91")
         mc2 = st.color_picker("Top 10%", "#D0202E")
-    if st.button("↻ Recargar datos", help="Vuelve a leer los CSV de GitHub"):
-        st.cache_data.clear()
-        st.rerun()
     upd = df.groupby("league")["updated"].first()
     st.caption("Datos FotMob: " + " · ".join(f"{k} {upd.get(k, '')}" for k in leagues))
 
