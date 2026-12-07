@@ -9,10 +9,16 @@ import requests
 import streamlit as st
 from PIL import Image
 
+import importlib
+
 import charts as C
 import data as D
 import ficha as F
 import style as S
+
+# Streamlit Cloud a veces conserva en memoria módulos antiguos tras subir archivos: recargarlos siempre
+D = importlib.reload(D)
+C, F, S = importlib.reload(C), importlib.reload(F), importlib.reload(S)
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
