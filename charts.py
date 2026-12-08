@@ -525,7 +525,7 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
     ax.axhline(ay_avg, color="#56607A", ls=":", lw=1, zorder=1)
     ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
     ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
-            ha="right")
+            ha="right", zorder=11)
     ax.text(xmin - px * 0.6, ymax + py * 1.3, f"{D.LABEL[yk]} first", color=MUTED, fontsize=8.5, va="top",
             fontweight="bold")
     ax.text(xmax + px * 1.3, ymin - py * 0.6, f"{D.LABEL[xk]} first", color=MUTED, fontsize=8.5, ha="right",
@@ -580,20 +580,27 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
         return (d.loc[u, xk] - xr[0]) / sx, (d.loc[u, yk] - yr[0]) / sy
 
     pts = np.array([frac(u) for u in d.index])
+    # cajas de nombres ya colocadas y etiquetas de esquina, en fracción de ejes
+    lbl = [((b[0] - xr[0]) / sx, (b[1] - xr[0]) / sx, (b[2] - yr[0]) / sy, (b[3] - yr[0]) / sy) for b in placed]
+    lbl += [(0, 0.3, 0.93, 1.0), (0.65, 1.0, 0.0, 0.07)]  # "Y first" arriba-izq., "X first" abajo-dcha.
+    ayf, axf = (ay_avg - yr[0]) / sy, (ax_avg - xr[0]) / sx
+    lbl += [(0.85, 1.0, ayf - 0.01, ayf + 0.035), (axf - 0.01, axf + 0.1, 0.0, 0.05)]  # etiquetas AVG
     used = []
     for u, k, other in ((by, yk, xk), (bx, xk, yk)):
         r = d.loc[u]
         fx, fy = frac(u)
         bw, bh = 0.27, 0.085
         best, bcost = None, 1e9
-        for dx_ in (-0.32, -0.2, 0, 0.2, 0.32):
-            for dy_ in (-0.3, -0.2, -0.12, 0.12, 0.2):
+        for dx_ in (-0.35, -0.25, -0.15, 0, 0.15, 0.25, 0.35):
+            for dy_ in (-0.35, -0.25, -0.15, -0.1, 0.1, 0.15, 0.25):
                 cx = min(max(fx + dx_, bw / 2 + 0.01), 1 - bw / 2 - 0.01)
                 cy = min(max(fy + dy_, bh / 2 + 0.03), 1 - bh / 2 - 0.02)
                 cover = ((np.abs(pts[:, 0] - cx) < bw / 2 + 0.02) & (np.abs(pts[:, 1] - cy) < bh / 2 + 0.02)).sum()
                 clash = any(abs(cx - a_) < bw + 0.01 and abs(cy - b_) < bh + 0.01 for a_, b_ in used)
                 topbox = (cx + bw / 2 > (qx - xr[0]) / sx) and (cy + bh / 2 > (qy - yr[0]) / sy)
-                cost = cover * 3 + clash * 100 + topbox * 2 + np.hypot(cx - fx, cy - fy)
+                x0, x1, y0, y1 = cx - bw / 2 - 0.01, cx + bw / 2 + 0.01, cy - bh / 2 - 0.01, cy + bh / 2 + 0.01
+                hide = sum(1 for a0, a1, b0, b1 in lbl if a0 < x1 and a1 > x0 and b0 < y1 and b1 > y0)
+                cost = cover * 3 + hide * 4 + clash * 100 + topbox * 2 + np.hypot(cx - fx, cy - fy)
                 if cost < bcost:
                     best, bcost = (cx, cy), cost
         cx, cy = best
