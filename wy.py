@@ -257,3 +257,64 @@ def role_scores(pool_df, pool, an):
 def venn_defaults(pool, keys):
     ks = _match(keys, VENN_RULES.get(pool, []))
     return (ks + [k for k in keys if k not in ks])[:3]
+
+
+# --- escudos: equipo del CSV -> id de FotMob ---------------------------------------
+def _norm_team(s):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
+    s = s.replace("grod.", "grodzisk").replace("warszawa", "warsaw").replace("bielsko-biala", "bielsko biala")
+    s = re.sub(r"\b(fc|cf|sc|ks|fk|sk|ac|afc|club|cd|ud|sv|tsv|vfb|vfl|nk|hnk|gnk|ofk|mks|gks|rks|kks|the)\b", " ", s)
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+def match_known(teams, known):
+    """known: {nombre FotMob: id}. -> {equipo CSV: id} por nombre normalizado (exacto o muy parecido)."""
+    import difflib
+    kn = {}
+    for name, tid in known.items():
+        kn.setdefault(_norm_team(name), tid)
+    out = {}
+    for t in teams:
+        n = _norm_team(t)
+        if n in kn:
+            out[t] = kn[n]
+            continue
+        best = difflib.get_close_matches(n, list(kn), n=1, cutoff=0.86)
+        if best:
+            out[t] = kn[best[0]]
+    return out
+
+
+def search_fotmob(team, session_get):
+    """Busca el equipo en el buscador de FotMob. session_get(url) -> objeto JSON o None."""
+    import difflib
+    import urllib.parse
+    term = urllib.parse.quote(re.sub(r"[^\w\s-]", " ", str(team)).strip())
+    cands = []
+    for url in (f"https://www.fotmob.com/api/search/suggest?term={term}&lang=en",
+                f"https://apigw.fotmob.com/searchapi/suggest?term={term}&lang=en",
+                f"https://www.fotmob.com/api/data/search/suggest?term={term}&lang=en"):
+        j = session_get(url)
+        if not j:
+            continue
+
+        def walk(o):
+            if isinstance(o, dict):
+                typ = str(o.get("type", "")).lower()
+                if ("team" in typ or "teamId" in o) and (o.get("id") or o.get("teamId")) and o.get("name"):
+                    cands.append((str(o["name"]), int(str(o.get("teamId") or o.get("id")).split(",")[0])))
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+        walk(j)
+        if cands:
+            break
+    if not cands:
+        return None
+    n = _norm_team(team)
+    scored = sorted(cands, key=lambda c: -difflib.SequenceMatcher(None, n, _norm_team(c[0])).ratio())
+    best = scored[0]
+    return best[1] if difflib.SequenceMatcher(None, n, _norm_team(best[0])).ratio() >= 0.55 else None

@@ -91,7 +91,10 @@ def club_colors(img, default=("#0B3D91", "#D0202E")):
 SOURCE = st.sidebar.radio("Fuente de datos", ["FotMob", "CSV propio"], horizontal=True,
                           help="CSV propio: un export (p. ej. de Wyscout) para ligas que no están en FotMob.")
 if SOURCE == "CSV propio":
-    csvmode.run(crest)
+    def _known():
+        d = load(_DATA_VERSION)
+        return dict(zip(d["team"], d["team_id"]))
+    csvmode.run(crest, _known, club_colors)
     st.stop()
 
 REQUIRED = ["team_poss", "pos_breakdown", "age", "formation", "pos_share"]

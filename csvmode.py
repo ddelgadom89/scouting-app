@@ -22,7 +22,57 @@ SCATTER_RULES = [
 ]
 
 
-def run(crest, handle_default="@ddelgadom89"):
+@st.cache_data(ttl=30 * 24 * 3600, show_spinner=False)
+def _fm_get(url):
+    """GET a FotMob imitando un navegador (curl_cffi si está instalado)."""
+    try:
+        from curl_cffi import requests as cr
+        r = cr.get(url, impersonate="chrome", timeout=6)
+    except Exception:  # noqa: BLE001
+        try:
+            import requests
+            r = requests.get(url, timeout=6, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.fotmob.com/"})
+        except Exception:  # noqa: BLE001
+            return None
+    try:
+        return r.json() if r.status_code == 200 else None
+    except ValueError:
+        return None
+
+
+@st.cache_data(ttl=30 * 24 * 3600, show_spinner=False)
+def _search(team):
+    return wy.search_fotmob(team, _fm_get)
+
+
+def resolve_crests(df, known_fn):
+    """Asigna team_id de FotMob a cada equipo del CSV: datos ya cargados -> buscador -> manual."""
+    teams = sorted(df["team"].dropna().unique())
+    manual = st.session_state.setdefault("crest_ids", {})
+    ids = {}
+    try:
+        ids.update(wy.match_known(teams, known_fn()))
+    except Exception:  # noqa: BLE001
+        pass
+    missing = [t for t in teams if t not in ids]
+    if missing:
+        with st.spinner(f"Buscando escudos en FotMob ({len(missing)} equipos)…"):
+            fails = 0
+            for t in missing:
+                tid = _search(t)
+                if tid:
+                    ids[t] = tid
+                    fails = 0
+                else:
+                    fails += 1
+                    if fails >= 3 and len(ids) == 0:  # el buscador no responde: no insistir
+                        break
+    ids.update({t: v for t, v in manual.items() if v})
+    df["team_id"] = df["team"].map(ids)
+    return teams, ids
+
+
+def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
     files = st.session_state.setdefault("csv_files", {})
     with st.sidebar:
         st.header("CSV propio")
@@ -47,6 +97,7 @@ def run(crest, handle_default="@ddelgadom89"):
         st.error(f"No he podido leer el CSV: {e}")
         st.stop()
     wy.register(labels)
+    teams, ids = resolve_crests(df, known_fn)
     pools = [p_ for p_ in ["CAM", "W", "ST", "DM", "FB", "CB", "GK"] if p_ in set(df["pool"])]
     with st.sidebar:
         lgs = sorted(df["league"].unique())
@@ -57,8 +108,19 @@ def run(crest, handle_default="@ddelgadom89"):
         amin, amax = st.slider("Edad", 15, 40, (15, 40)) if has_age else (15, 40)
         st.divider()
         handle = st.text_input("Handle", handle_default)
-        c1 = st.color_picker("Color principal", "#0B3D91")
-        c2 = st.color_picker("Color top 10%", "#D0202E")
+        cmode = st.radio("Colores del informe", ["Del escudo", "Manual"], horizontal=True)
+        if cmode == "Manual":
+            mc1 = st.color_picker("Principal", "#0B3D91")
+            mc2 = st.color_picker("Top 10%", "#D0202E")
+        miss = [t for t in teams if t not in ids]
+        with st.expander(f"Escudos · {len(teams) - len(miss)}/{len(teams)} encontrados"):
+            st.caption("Si falta alguno, pega su ID de FotMob: el número de la URL fotmob.com/teams/ID/…")
+            for t in teams:
+                cur = st.session_state["crest_ids"].get(t) or ids.get(t)
+                v = st.text_input(t, "" if cur is None else str(int(cur)), key=f"crest_{t}")
+                if v.strip().isdigit() and int(v) != (int(cur) if cur else None):
+                    st.session_state["crest_ids"][t] = int(v)
+                    st.rerun()
         st.caption(("Métricas en percentiles (0–1)." if is_pct else "Métricas en bruto: percentiles calculados "
                     "dentro de cada posición.") + f" {len(labels)} métricas, {len(df)} jugadores.")
     keys_all = wy.metric_keys(df, pool, labels)
@@ -98,6 +160,10 @@ def run(crest, handle_default="@ddelgadom89"):
         head = (f"Score {zr[uid]:.0f}: {ORDN(rank)} of {len(zr)} {D.POOL_SHORT[pool]} in the {league_name} sample.\n"
                 f"Strongest pillar: {best.lower()} ({an['pillars'].loc[uid, best]:.0f}).")
         headline = st.text_area("Titular", head, height=68)
+        if cmode == "Manual" or club_colors is None:
+            c1, c2 = (mc1, mc2) if cmode == "Manual" else ("#0B3D91", "#D0202E")
+        else:
+            c1, c2 = club_colors(crest(p["team_id"]))
         png = C.report(p, an, pdf, sims, nk, "the CSV sample", pool, None, c1, c2, headline, handle, crest, 0.7)
         st.download_button("⬇ Descargar informe (PNG)", png, f"{p['player'].replace(' ', '_')}_report.png",
                            "image/png", type="primary")
