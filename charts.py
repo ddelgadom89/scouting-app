@@ -501,9 +501,10 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
     lx = D.LABEL[xk] if D.LABEL[xk].startswith("x") else D.LABEL[xk].lower()
     ly = D.LABEL[yk] if D.LABEL[yk].startswith("x") else D.LABEL[yk].lower()
     fig.text(0.05, Y(0.85), title.upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
-    fig.text(0.05, Y(1.18), f"{league} {season} · {D.LABEL[yk]} against {lx}, per 90 · {minmin}+ minutes · "
+    per = "" if (xk in D.SHARE and yk in D.SHARE) else ", per 90"
+    fig.text(0.05, Y(1.18), f"{league} {season} · {D.LABEL[yk]} against {lx}{per} · {minmin}+ minutes · "
              f"{len(d)} {D.POOL_SHORT.get(pool, 'players')}", fontsize=9.5, color=MUTED)
-    ax = fig.add_axes([0.08, 0.075, 0.88, Y(1.55) - 0.075])
+    ax = fig.add_axes([0.08, 0.095, 0.88, Y(1.55) - 0.095])
     ax.set_facecolor(BG)
     for s in ax.spines.values():
         s.set_visible(False)
@@ -523,14 +524,16 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
     ax.axvline(ax_avg, color="#56607A", ls=":", lw=1, zorder=1)
     ax.axhline(ay_avg, color="#56607A", ls=":", lw=1, zorder=1)
     ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
-    ax.text(xmin - px * 0.9, ay_avg, f"AVG {ay_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
+    ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
+            ha="right")
     ax.text(xmin - px * 0.6, ymax + py * 1.3, f"{D.LABEL[yk]} first", color=MUTED, fontsize=8.5, va="top",
             fontweight="bold")
     ax.text(xmax + px * 1.3, ymin - py * 0.6, f"{D.LABEL[xk]} first", color=MUTED, fontsize=8.5, ha="right",
             fontweight="bold")
     ax.tick_params(colors=MUTED, labelsize=9, length=0)
-    ax.set_xlabel(f"{D.LABEL[xk]} per 90 →", color=TXT, fontsize=10, labelpad=8)
-    ax.set_ylabel(f"{D.LABEL[yk]} per 90 →", color=TXT, fontsize=10, labelpad=8)
+    unit = lambda k: " (% of team) →" if k in D.SHARE else " per 90 →"  # noqa: E731
+    ax.set_xlabel(f"{D.LABEL[xk]}{unit(xk)}", color=TXT, fontsize=10, labelpad=8)
+    ax.set_ylabel(f"{D.LABEL[yk]}{unit(yk)}", color=TXT, fontsize=10, labelpad=8)
     # quién lleva nombre (prioridad: destacados, extremos, top fifth, mejores por suma de percentiles)
     score = d[xk].rank(pct=True) + d[yk].rank(pct=True)
     bx, by = d[xk].idxmax(), d[yk].idxmax()
@@ -602,9 +605,11 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
                                     boxstyle="round,pad=0,rounding_size=0.012", fc=PANEL, ec=ORANGE, lw=1.3, zorder=9))
         ax.text(cx - bw / 2 + 0.012, cy + bh / 2 - 0.016, f"MOST {D.LABEL[k].upper()}", transform=ax.transAxes,
                 fontsize=7, color=ORANGE, fontweight="bold", va="top", zorder=10)
-        ax.text(cx - bw / 2 + 0.012, cy + 0.0, f"{r['player']} {r[k]:.2f}", transform=ax.transAxes, fontsize=9.5,
+        vfmt = lambda kk, v: f"{v:.0f}%" if kk in D.SHARE else f"{v:.2f}"  # noqa: E731
+        ax.text(cx - bw / 2 + 0.012, cy + 0.0, f"{r['player']} {vfmt(k, r[k])}", transform=ax.transAxes, fontsize=9.5,
                 color=TXT, fontweight="bold", va="center", zorder=10)
-        ax.text(cx - bw / 2 + 0.012, cy - bh / 2 + 0.014, f"with {r[other]:.2f} {oth} per 90",
+        ax.text(cx - bw / 2 + 0.012, cy - bh / 2 + 0.014,
+                f"with {vfmt(other, r[other])} {oth}" + ("" if other in D.SHARE else " per 90"),
                 transform=ax.transAxes, fontsize=7.5, color=MUTED, va="bottom", zorder=10)
     young_note = f" Orange name: {young} or under." if d["age"].notna().any() else ""
     fig.text(0.05, 0.03, f"Dotted lines: average of all {len(P)} players in the sample.{young_note} "
@@ -712,6 +717,7 @@ SCATTER_PRESETS = [
     ("Creators: volume vs quality", "chances", "xa"), ("Passers vs carriers", "passes", "drib"),
     ("Ball winners", "tackles", "inter"), ("Range of passing", "passes", "long"),
     ("Last line of defence", "clear", "blocks"), ("Pressing up front", "poss3", "recov"),
+    ("Team dependence: shooting vs creating", "sh_bigch", "sh_xg"), ("Who carries the attack?", "sh_box", "sh_goals"),
     ("Shot stoppers", "saves", "gp"), ("Sweeper keepers", "sweeper", "claims"),
 ]
 VENN_PRESETS = {

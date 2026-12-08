@@ -101,8 +101,13 @@ GK_METRICS = {
     "sweeper": ("Sweeper actions", "total_keeper_sweeper", "p90"), "gkpass": ("Accurate passes", "accurate_pass", "p90"),
 }
 INVERT = {"gc"}
+# cuota del jugador en la producción de su equipo (p90 del jugador / media por partido del equipo)
+SHARE = {"sh_xg": ("xG share", "xg"), "sh_goals": ("Goals share", "goals"),
+         "sh_sot": ("Shots on target share", "sot"), "sh_bigch": ("Big chances created share", "bigch"),
+         "sh_box": ("Box touches share", "box"), "sh_passes": ("Passes share", "passes")}
 LABEL = {k: v[0] for k, v in {**OUT_METRICS, **GK_METRICS}.items()}
-PCT_KEYS = {k for k, v in {**OUT_METRICS, **GK_METRICS}.items() if v[2] == "pct"}
+LABEL.update({k: v[0] for k, v in SHARE.items()})
+PCT_KEYS = {k for k, v in {**OUT_METRICS, **GK_METRICS}.items() if v[2] == "pct"} | set(SHARE)
 
 DEF_STD = ["recov", "tackles", "inter", "poss3"]
 DEF_BACK = ["tackles", "inter", "clear", "blocks", "recov"]
@@ -266,6 +271,18 @@ def load_league(name, cfg):
         m["cspct"] = gk["cs_tot"] / gkraw["matches"].clip(lower=1) * 100
         gk = pd.concat([gk, m], axis=1)
     teams = _read(cfg.get("teams"))
+    team90 = None
+    if teams is not None:
+        t = teams.drop_duplicates("team_id").set_index("team_id")
+        m = t["matches"].clip(lower=1)
+        team90 = pd.DataFrame({
+            "xg": t["expected_goals"] / m if "expected_goals" in t else np.nan,
+            "goals": t["goals_match"] if "goals_match" in t else np.nan,
+            "sot": t["ontarget_scoring_att"] if "ontarget_scoring_att" in t else np.nan,
+            "bigch": t["big_chance"] / m if "big_chance" in t else np.nan,
+            "box": t["touches_in_opp_box"] / m if "touches_in_opp_box" in t else np.nan,
+            "passes": t["accurate_pass"] if "accurate_pass" in t else np.nan,
+        }, index=t.index)
     team_poss = (teams.drop_duplicates("team_id").set_index("team_id")["possession_percentage"]
                  if teams is not None and "possession_percentage" in teams else None)
     season = season_of(updated)
@@ -275,6 +292,12 @@ def load_league(name, cfg):
         if d is not None:
             d["league"], d["updated"], d["season"] = name, updated, season
             d["team_poss"] = d["team_id"].map(team_poss) if team_poss is not None else np.nan
+            for sk, (_, base) in SHARE.items():
+                if team90 is not None and base in d and d is out:
+                    den = d["team_id"].map(team90[base]).replace(0, np.nan)
+                    d[sk] = (d[base] / den * 100).clip(upper=100)
+                else:
+                    d[sk] = np.nan
             d["formation"], d["formation_share"], d["formation_n"] = None, np.nan, np.nan
             if tf is not None:
                 d["formation"] = d["team_id"].map(tf["formation"])

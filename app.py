@@ -138,6 +138,8 @@ if len(pdf) < 5:
     st.warning("Hay muy pocos jugadores con esos filtros. Baja los minutos mínimos.")
     st.stop()
 an = D.analyze(pdf, pool)
+share_keys = [k for k in D.SHARE if pool != "GK" and k in pdf and pdf[k].notna().sum() >= 5]
+share_pct = pdf[share_keys].rank(pct=True) * 100 if share_keys else None
 age_on = (amin, amax) != (15, 40)
 
 
@@ -222,6 +224,13 @@ with tabF:
                                     for k in ks)
                             + '<div class="fx-note">Per 90 unless stated · percentile vs same group</div>',
                             unsafe_allow_html=True)
+        if share_keys:
+            rows = "".join(F.bar_row(D.LABEL[k].replace(" share", ""), share_pct.loc[uid, k],
+                                     "–" if pd.isna(p[k]) else f"{p[k]:.0f}%") for k in share_keys)
+            st.markdown(f'<div class="fx-card" style="margin-top:14px"><div class="fx-title">SHARE OF TEAM OUTPUT</div>'
+                        f'<div class="fx-note" style="margin:-6px 0 6px">% of his team\'s per-match output he produces '
+                        f'per 90 (left) · score /100 = percentile vs same group. Removes the "strong team" effect.</div>'
+                        f'{rows}</div>', unsafe_allow_html=True)
     with right:
         st.markdown(F.pitch(p), unsafe_allow_html=True)
     st.write("")
@@ -251,7 +260,7 @@ with tab2:
     q1, q2 = st.columns([3, 1])
     opts = {f"{pdf.at[u, 'player']} — {pdf.at[u, 'team']}": u for u in rs.sort_values("Index", ascending=False).index}
     hl = [opts[k] for k in q1.multiselect("Destacar", list(opts))] if kind != "Solapamiento (3 métricas)" else []
-    keys = an["keys"]
+    keys = an["keys"] + share_keys
     season = pdf["season"].dropna().iloc[0] if pdf["season"].notna().any() else ""
     if kind == "Cuadrante de rol":
         nlab = q2.slider("Nombres", 5, 30, 12)
@@ -280,7 +289,8 @@ with tab2:
         if len(set(ks)) < 3:
             st.warning("Elige tres métricas distintas.")
             st.stop()
-        png_q = C.venn(view, an["pct"], ks, league + age_txt, season, minmin, handle, crest, pool)
+        allpct = pd.concat([an["pct"], share_pct], axis=1) if share_pct is not None else an["pct"]
+        png_q = C.venn(view, allpct, ks, league + age_txt, season, minmin, handle, crest, pool)
         fname = f"Overlap_{league}_{pool}.png"
     st.image(png_q, width="stretch")
     st.download_button("Descargar gráfico", png_q, fname.replace(" ", "_").replace("?", ""), "image/png")
@@ -295,10 +305,11 @@ with tab3:
     t["Z-Rating"] = an["zr"].loc[view.index].round(1)
     for c in an["pillars"]:
         t[c] = an["pillars"].loc[view.index, c].round(0)
-    show = st.multiselect("Métricas", an["keys"], default=an["keys"][:6], format_func=D.LABEL.get)
+    show = st.multiselect("Métricas", an["keys"] + share_keys, default=an["keys"][:6], format_func=D.LABEL.get)
     for k in show:
-        t[D.LABEL[k]] = view[k].round(2)
-        t[f"{D.LABEL[k]} pct"] = an["pct"].loc[view.index, k].round(0)
+        t[D.LABEL[k]] = view[k].round(2 if k not in D.SHARE else 0)
+        src = share_pct if k in D.SHARE else an["pct"]
+        t[f"{D.LABEL[k]} pct"] = src.loc[view.index, k].round(0)
     t = t.sort_values("Z-Rating", ascending=False)
     cfg = {"player": "Jugador", "team": "Equipo", "role": "Posición", "minutes": "Min",
            "age": st.column_config.NumberColumn("Edad", format="%d"),
