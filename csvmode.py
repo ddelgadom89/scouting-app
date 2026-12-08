@@ -96,7 +96,9 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
     except Exception as e:  # noqa: BLE001
         st.error(f"No he podido leer el CSV: {e}")
         st.stop()
-    wy.register(labels)
+    wy.register(labels, C, F, D)
+    D.LABEL.update(labels)
+    D.PCT_KEYS.update(labels)
     teams, ids = resolve_crests(df, known_fn)
     pools = [p_ for p_ in ["CAM", "W", "ST", "DM", "FB", "CB", "GK"] if p_ in set(df["pool"])]
     with st.sidebar:

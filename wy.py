@@ -149,10 +149,26 @@ def parse(files):
     return out, labels, origin, is_pct
 
 
-def register(labels):
-    """Añade las etiquetas del CSV a las de la app (para reutilizar los gráficos)."""
-    D.LABEL.update(labels)
-    D.PCT_KEYS.update(labels)
+_LABELS = {}
+
+
+def LBL(k):
+    return _LABELS.get(k) or D.LABEL.get(k, str(k))
+
+
+def register(labels, *modules):
+    """Añade las etiquetas del CSV a las de la app (para reutilizar los gráficos).
+    Se aplica a todos los módulos `data` que haya en memoria (Streamlit a veces conserva copias antiguas)."""
+    _LABELS.clear()
+    _LABELS.update(labels)
+    mods = {id(D): D}
+    for m in modules:
+        dm = getattr(m, "D", None)
+        if dm is not None:
+            mods[id(dm)] = dm
+    for dm in mods.values():
+        dm.LABEL.update(labels)
+        dm.PCT_KEYS.update(labels)
 
 
 def metric_keys(df, pool, labels):
@@ -204,8 +220,8 @@ def analyze(pool_df, pool, labels):
 def similar(pool_df, uid, an, n=5):
     keys = an["keys"]
     Z = (pool_df[keys].astype(float) - 50) / 50
-    cnt = pd.Series([pillar_of(D.LABEL[k]) for k in keys]).value_counts()
-    sw = np.sqrt(np.array([1 / cnt[pillar_of(D.LABEL[k])] for k in keys]))
+    cnt = pd.Series([pillar_of(LBL(k)) for k in keys]).value_counts()
+    sw = np.sqrt(np.array([1 / cnt[pillar_of(LBL(k))] for k in keys]))
     M = Z.fillna(0).to_numpy() * sw
     v = Z.loc[uid].fillna(0).to_numpy() * sw
     prof = np.clip(M @ v / (np.linalg.norm(M, axis=1) * np.linalg.norm(v) + 1e-9) * 100, 0, 100)
@@ -219,9 +235,9 @@ def similar(pool_df, uid, an, n=5):
         zo = Z.loc[u]
         both = pd.Series({k: min(abs(zm[k]), abs(zo[k])) if (zm[k] * zo[k] > 0) else 0 for k in keys}).fillna(0)
         both = both[both >= 0.4].sort_values(ascending=False)
-        shared.append(", ".join(D.LABEL[k] for k in both.index[:3]))
+        shared.append(", ".join(LBL(k) for k in both.index[:3]))
         d = (zo - zm).abs().idxmax()
-        differs.append(f"{D.LABEL[d]} ({'more' if zo[d] > zm[d] else 'less'})")
+        differs.append(f"{LBL(d)} ({'more' if zo[d] > zm[d] else 'less'})")
     res["shared"], res["differs"] = shared, differs
     return res, len(keys)
 
@@ -230,7 +246,7 @@ def _match(keys, words):
     out = []
     for w in words:
         for k in keys:
-            if w in D.LABEL[k].lower() and k not in out:
+            if w in LBL(k).lower() and k not in out:
                 out.append(k)
                 break
     return out
