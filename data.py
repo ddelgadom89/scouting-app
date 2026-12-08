@@ -34,6 +34,16 @@ for name, slug, fid in [("Serie B", "serie_b", 86), ("LaLiga 2", "laliga2", 140)
     LEAGUES[name] = dict(files=[f"{LG}/{slug}/players_latest.csv"], gk=f"{LG}/{slug}/gk_latest.csv",
                          positions=f"{LG}/positions.csv", fid=fid, big5=False, lineups=LG, lkey=slug,
                          teams=f"{LG}/{slug}/teams_latest.csv")
+EU = f"{RAW}/fotmob-ligas-europa/main/data"
+for name, slug, fid in [("Eredivisie", "eredivisie", 57), ("Pro League (BEL)", "belgium", 40),
+                        ("Bundesliga (AUT)", "austria", 38), ("Super League (SUI)", "switzerland", 69),
+                        ("HNL (CRO)", "croatia", 252), ("SuperLiga (SRB)", "serbia", 182),
+                        ("Super League (GRE)", "greece", 135), ("Süper Lig", "turkey", 71),
+                        ("Championship", "championship", 48), ("2. Bundesliga", "bundesliga2", 146),
+                        ("Ligue 2", "ligue2", 110), ("Scottish Premiership", "scotland", 64)]:
+    LEAGUES[name] = dict(files=[f"{EU}/{slug}/players_latest.csv"], gk=f"{EU}/{slug}/gk_latest.csv",
+                         positions=f"{EU}/positions.csv", fid=fid, big5=False, lineups=EU, lkey=slug,
+                         teams=f"{EU}/{slug}/teams_latest.csv")
 MY_LEAGUES = [k for k, v in LEAGUES.items() if not v["big5"]]
 BIG5 = [k for k, v in LEAGUES.items() if v["big5"]]
 
@@ -395,6 +405,9 @@ LEAGUE_STRENGTH = {
     "Premier League": 1.00, "LaLiga": 0.93, "Serie A": 0.92, "Bundesliga": 0.91, "Ligue 1": 0.85,
     "Liga Portugal": 0.78, "Superligaen": 0.68, "Czech 1. liga": 0.67, "Serie B": 0.66, "LaLiga 2": 0.66,
     "Eliteserien": 0.64, "Ekstraklasa": 0.63, "Allsvenskan": 0.62, "Slovakia 1. liga": 0.55, "Veikkausliiga": 0.50,
+    "Eredivisie": 0.80, "Championship": 0.78, "Pro League (BEL)": 0.77, "Süper Lig": 0.74, "Bundesliga (AUT)": 0.72,
+    "2. Bundesliga": 0.72, "Super League (SUI)": 0.70, "Super League (GRE)": 0.70, "Ligue 2": 0.68,
+    "HNL (CRO)": 0.66, "Scottish Premiership": 0.66, "SuperLiga (SRB)": 0.62,
 }
 LEVEL_K = 5.0     # cuántos z vale 1 punto de fuerza de liga (0,29 de diferencia ≈ 1,5 z)
 LEVEL_SPAN = 2.5  # diferencia de nivel (en z) que deja la similitud de nivel en 0
