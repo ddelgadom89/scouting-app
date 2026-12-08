@@ -7,6 +7,7 @@ import streamlit as st
 import charts as C
 import data as D
 import ficha as F
+import style as S
 import wy
 
 ORDN = C.ORD
@@ -87,6 +88,16 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
                 files.clear()
                 st.rerun()
         source = st.text_input("Fuente de los datos", "Wyscout")
+        sup = st.file_uploader("Estilo de equipos (CSV, opcional)", type="csv", key="csv_style",
+                               help="Rankings por métrica: métricas en filas, equipos en columnas (1 = primero).")
+        if sup is not None:
+            try:
+                st.session_state["csv_style_df"] = S.parse(sup.getvalue())
+            except Exception as e:  # noqa: BLE001
+                st.error(f"No he podido leer el CSV de estilo: {e}")
+        sty = st.session_state.get("csv_style_df")
+        if sty is not None:
+            st.caption(f"Estilo cargado: {sty.shape[0]} métricas · {sty.shape[1]} equipos")
     if not files:
         st.info("Sube un CSV en la barra lateral: por ejemplo, un export de Wyscout con una fila por jugador, "
                 "las columnas Player, Team, League, Age y Position, y las métricas en percentiles.")
@@ -173,8 +184,14 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
 
     # --- Ficha ---------------------------------------------------------------
     with t2:
-        fpng = C.ficha_png(p, an, pool, league_name, None, an["pillars"].loc[uid], {}, [], [], None, sims, False,
-                           handle, crest)
+        flags, notes, scol = {}, [], None
+        if sty is not None:
+            scol = S.match_team(p["team"], sty.columns)
+            if scol is not None:
+                fl, notes = S.context(pool, p["team"], S.factor_ranks(p["team"], sty, None), False)
+                flags = wy.map_flags(fl, an["keys"])
+        fpng = C.ficha_png(p, an, pool, league_name, None, an["pillars"].loc[uid], flags, notes, [], None, sims,
+                           False, handle, crest, sty if scol else None, S.tags(sty, scol) if scol else None, scol)
         st.download_button("⬇ Descargar ficha (PNG)", fpng, f"{p['player'].replace(' ', '_')}_ficha.png",
                            "image/png", type="primary")
         st.markdown(F.CSS + F.header(p), unsafe_allow_html=True)
@@ -208,14 +225,26 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
                         unsafe_allow_html=True)
             for n, ks in an["pillar_def"].items():
                 with st.expander(f"{n} · {pil[n]:.0f}"):  # media de percentiles
-                    st.markdown("".join(F.bar_row(D.LABEL[k], an["pct"].loc[uid, k],
+                    st.markdown("".join(F.bar_row(D.LABEL[k], an["pct"].loc[uid, k], flag=F.flag_html(flags.get(k)),
                                                   rank_txt=F.rank_txt(an["pct"][k], uid)) for k in ks)
                                 + f'<div class="fx-note">P = percentile vs the {len(pdf)} {D.POOL_SHORT[pool]} in the '
                                   f'CSV (P80 = better than 80%) · right: rank</div>', unsafe_allow_html=True)
         with right:
             st.markdown(F.pitch(p), unsafe_allow_html=True)
         st.write("")
-        st.markdown(F.similar_card(sims), unsafe_allow_html=True)
+        if sty is not None:
+            if scol is None:
+                st.caption(f"No encuentro a {p['team']} en el CSV de estilo.")
+            else:
+                st.markdown(S.context_card(notes, False).replace("Defensive actions are raw (not possession-adjusted).",
+                                                                 "Percentiles from the CSV are not adjusted."),
+                            unsafe_allow_html=True)
+                st.write("")
+                s1, s2 = st.columns([1.25, 1])
+                s1.markdown(S.card(sty, p["team"]), unsafe_allow_html=True)
+                s2.markdown(F.similar_card(sims), unsafe_allow_html=True)
+        if sty is None or scol is None:
+            st.markdown(F.similar_card(sims), unsafe_allow_html=True)
 
     # --- Rol y cuadrante -------------------------------------------------------
     with t3:

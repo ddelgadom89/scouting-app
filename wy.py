@@ -334,3 +334,35 @@ def search_fotmob(team, session_get):
     scored = sorted(cands, key=lambda c: -difflib.SequenceMatcher(None, n, _norm_team(c[0])).ratio())
     best = scored[0]
     return best[1] if difflib.SequenceMatcher(None, n, _norm_team(best[0])).ratio() >= 0.55 else None
+
+
+# --- contexto de equipo: avisos de style.py (claves FotMob) -> métricas del CSV ------------------
+FLAG_MAP = {  # prefijos del nombre de la métrica del CSV (en minúsculas)
+    "passes": ["passes per 90", "received passes"], "passpct": ["accurate passes, %", "accurate short / medium passes"],
+    "long": ["long passes per 90", "accurate long passes"], "poss3": ["recoveries in", "high recover"],
+    "recov": ["recoveries"], "chances": ["shot assists per 90", "key passes"], "xa": ["xa per 90"],
+    "assists": ["assists per 90"], "xg": ["npxg per 90", "xg per 90"], "shots": ["shots per 90"],
+    "box": ["touches in box"], "goals": ["non-penalty goals", "goals per 90"],
+    "tackles": ["successful defensive actions", "tkl+int", "tackles per 90"], "inter": ["interceptions per 90"],
+    "clear": ["clearances"], "blocks": ["shots blocked"], "drib": ["successful dribbles per 90"],
+    "saves": ["saves per 90", "shots against"], "cspct": ["clean sheets"],
+}
+POSS_KEYS = {"passes", "tackles", "inter", "recov", "clear", "blocks"}
+
+
+def map_flags(flags, keys):
+    """{clave FotMob: [(dir, frase)]} -> {clave CSV: [(dir, frase)]}.
+    Las métricas «PAdj» del CSV ya están ajustadas por posesión: no se marcan por la posesión del equipo."""
+    out = {}
+    for fk, items in flags.items():
+        for word in FLAG_MAP.get(fk, []):
+            for k in keys:
+                lab = LBL(k).lower()
+                if not lab.startswith(word):
+                    continue
+                its = items
+                if lab.startswith("padj"):
+                    its = [it for it in items if "possession" not in it[1]]
+                if its:
+                    out.setdefault(k, []).extend(its)
+    return {k: list(dict.fromkeys(v)) for k, v in out.items()}

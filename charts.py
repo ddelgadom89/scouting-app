@@ -812,7 +812,7 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     PERF_H = 0.8 + sum(0.47 + 0.27 * len(ks) for _, ks in groups) + 0.3
     h = {"head": 1.55, "cards": 2.75, "perf": max(PERF_H, 4.6),
          "share": (0.95 + 0.33 * len(share_keys)) if share_keys else 0,
-         "ctx": 0 if MODE["csv"] else 0.8 + 0.24 * n_note_lines,
+         "ctx": 0 if (MODE["csv"] and not notes) else 0.8 + 0.24 * n_note_lines,
          "style": (1.1 + 0.25 * int(np.ceil(len(style_rows) / 2))) if style_rows else 0,
          "sims": (0.8 + 0.42 * len(sims)) if len(sims) else 0}
     gap = 0.22
@@ -953,7 +953,7 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
              + ("\nDefensive actions possession-adjusted" if padj and pool != "GK" else ""),
              fontsize=7.5, color=FX_MUTED, va="top", linespacing=1.5)
     yy = y + 0.8
-    bx0, bx1 = L + 2.9, split - 0.75
+    bx0, bx1 = L + 2.9, split - 0.9
     for name, ks in groups:
         yy += 0.32
         v = ps[name]
@@ -971,9 +971,10 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
                 net = sum(d for d, _ in fl)
                 arrow = " ↑" if net > 0 else " ↓" if net < 0 else ""
             lab = D.LABEL[k] + (" (adj.)" if padj and k in D.PADJ_KEYS else "")
+            lab = lab if len(lab) <= 30 else lab[:29] + "…"
             fig.text(X(L + 0.45), Y(yy), lab, fontsize=8.8, color=FX_INK, va="center")
             if arrow:
-                fig.text(X(L + 0.45 + len(lab) * 0.068), Y(yy), arrow, fontsize=9, fontweight="bold", va="center",
+                fig.text(X(min(L + 0.45 + len(lab) * 0.068, bx0 - (0.75 if not MODE["csv"] else 0.2))), Y(yy), arrow, fontsize=9, fontweight="bold", va="center",
                          color="#E07B39" if "↑" in arrow else "#3B82C4")
             if not MODE["csv"]:
                 fig.text(X(bx0 - 0.12), Y(yy), fmt_val(k, p[k]), fontsize=7.8, color=FX_MUTED, va="center", ha="right")
