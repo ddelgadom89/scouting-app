@@ -24,7 +24,8 @@ CSS = f"""
 .fx-row {{display:flex; align-items:center; gap:14px; padding:9px 0; border-bottom:1px solid #EEF0F3;}}
 .fx-row .n {{width:170px; font-size:15px; font-weight:600; color:{INK};}}
 .fx-row .v {{width:58px; text-align:right; font-size:12.5px; color:{MUTED};}}
-.fx-row .s {{width:34px; text-align:right; font-size:14px; font-weight:800; color:{INK};}}
+.fx-row .s {{width:46px; text-align:right; font-size:14px; font-weight:800; color:{INK};}}
+.fx-row .r {{width:62px; text-align:right; font-size:11.5px; color:{MUTED};}}
 .fx-bar {{flex:1; height:12px; background:#E9ECF0; border-radius:7px; overflow:hidden;}}
 .fx-bar div {{height:100%; border-radius:7px;}}
 .fx-stat {{display:flex; justify-content:space-between; font-size:12.5px; color:{MUTED}; padding:4px 0;
@@ -73,7 +74,7 @@ def header(p):
       <div class="fx-sub">{'  |  '.join(sub)}</div></div></div>"""
 
 
-def ring(value, label, sub):
+def ring(value, label, sub, unit="percentile", prefix="P"):
     v = max(0, min(100, value))
     r, c = 52, 2 * np.pi * 52
     return f"""<div class="fx-card fx-top" style="text-align:center"><div class="fx-title" style="text-align:left">{label}</div>
@@ -81,8 +82,8 @@ def ring(value, label, sub):
         <circle cx="75" cy="75" r="{r}" fill="none" stroke="#EDF0F3" stroke-width="16"/>
         <circle cx="75" cy="75" r="{r}" fill="none" stroke="{color(v)}" stroke-width="16" stroke-linecap="round"
           stroke-dasharray="{c * v / 100:.1f} {c:.1f}" transform="rotate(-90 75 75)"/>
-        <text x="75" y="80" text-anchor="middle" font-size="34" font-weight="800" fill="{INK}">{value:.0f}</text>
-        <text x="75" y="102" text-anchor="middle" font-size="12" fill="{MUTED}">/100</text></svg>
+        <text x="75" y="80" text-anchor="middle" font-size="34" font-weight="800" fill="{INK}">{prefix}{value:.0f}</text>
+        <text x="75" y="102" text-anchor="middle" font-size="12" fill="{MUTED}">{unit}</text></svg>
       <div class="fx-note">{sub}</div></div>"""
 
 
@@ -100,7 +101,7 @@ def stats_card(p, zr, rank, n, pool):
             rows.append(("xA", f"{p['xa_tot']:.1f}"))
     if pd.notna(p.get("rating")):
         rows.append(("FotMob rating", f"{p['rating']:.2f}"))
-    rows.append(("Z-Rating", f"{zr:.1f} · {rank}º/{n}"))
+    rows.append(("Z-Rating", f"{zr:.1f} · {rank}º of {n}"))
     body = "".join(f'<div class="fx-stat">{k}<b>{v}</b></div>' for k, v in rows)
     return f'<div class="fx-card fx-top"><div class="fx-title">BASIC STATS</div>{body}</div>'
 
@@ -135,10 +136,22 @@ def flag_html(fl):
     return f' <span title="{tip}" style="color:{MUTED}; font-weight:800; cursor:help">↕</span>'
 
 
-def bar_row(name, score, value_txt="", flag=""):
+def bar_row(name, score, value_txt="", flag="", rank_txt="", prefix="P"):
+    """Fila con barra. El número de la derecha es un percentil ("P89": supera al 89 % del grupo), nunca un %."""
+    score = 0 if pd.isna(score) else score
+    rk = f'<div class="r">{rank_txt}</div>' if rank_txt else ""
     return f"""<div class="fx-row"><div class="n">{esc(name)}{flag}</div><div class="v">{value_txt}</div>
       <div class="fx-bar"><div style="width:{max(2, score):.0f}%; background:{color(score)}"></div></div>
-      <div class="s">{score:.0f}</div></div>"""
+      <div class="s">{prefix}{score:.0f}</div>{rk}</div>"""
+
+
+def rank_txt(series, uid, higher_better=True):
+    """Puesto dentro de la muestra como apoyo: "4º/36"."""
+    s = series.dropna()
+    if uid not in s.index:
+        return ""
+    r = int((s > s[uid]).sum() if higher_better else (s < s[uid]).sum()) + 1
+    return f"{r}º/{len(s)}"
 
 
 def pillar_scores(an, uid):
@@ -211,9 +224,10 @@ def similar_card(sims):
     rows = ""
     for _, r in sims.iterrows():
         age = "" if pd.isna(r.get("age")) else f" · {int(r['age'])}"
-        rows += f"""<div class="fx-sim"><img src="{crest_url(r['team_id'])}">
+        rows += f"""<div class="fx-sim"><img src="{crest_url(r['team_id'])}" title="Similarity 0–100 (not a percentile)">
           <div style="flex:1"><div style="font-weight:700; color:{INK}">{esc(r['player'])}</div>
           <div style="font-size:12px; color:{MUTED}">{esc(r['team'])}, {esc(r['league'])}{age}</div></div>
           <div style="width:90px" class="fx-bar"><div style="width:{r['sim']:.0f}%; background:{NAVY}"></div></div>
           <div style="width:30px; text-align:right; font-weight:800; color:{INK}">{r['sim']:.0f}</div></div>"""
-    return f'<div class="fx-card"><div class="fx-title">SIMILAR PROFILES</div>{rows}</div>'
+    return (f'<div class="fx-card"><div class="fx-title">SIMILAR PROFILES</div>{rows}'
+            f'<div class="fx-note">Similarity score 0–100 (100 = identical profile). Not a percentile.</div></div>')

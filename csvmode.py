@@ -180,8 +180,8 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
         st.markdown(F.CSS + F.header(p), unsafe_allow_html=True)
         st.write("")
         k1, k2, k3 = st.columns([1, 1.15, 2])
-        k1.markdown(F.ring(zr[uid], "OVERALL SCORE", f"Mean percentile by pillar · {ORDN(rank)} of {len(zr)} "
-                           f"{D.POOL_SHORT[pool]} in the CSV"), unsafe_allow_html=True)
+        k1.markdown(F.ring(zr[uid], "OVERALL SCORE", f"Mean percentile by pillar (0–100) · {rank}º of {len(zr)} "
+                           f"{D.POOL_SHORT[pool]} in the CSV", unit="score /100", prefix=""), unsafe_allow_html=True)
         rows = [("Age", "–" if pd.isna(p["age"]) else int(p["age"])), ("Positions", p["positions"]),
                 ("Team", p["team"]), ("League", league_name)]
         if isinstance(p.get("country"), str):
@@ -201,13 +201,17 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
         left, right = st.columns([2, 1])
         with left:
             st.markdown(f'<div class="fx-card"><div class="fx-title">PERFORMANCE</div><div class="fx-note" '
-                        f'style="margin:-6px 0 6px">Score /100 = percentile vs {len(pdf)} {D.POOL_SHORT[pool]} in '
-                        f'the CSV</div>' + "".join(F.bar_row(n, v) for n, v in pil.items()) + '</div>',
+                        f'style="margin:-6px 0 6px">Pillars = mean of the percentiles in each pillar (0–100) vs the '
+                        f'{len(pdf)} {D.POOL_SHORT[pool]} in the CSV · right: rank</div>'
+                        + "".join(F.bar_row(n, v, prefix="", rank_txt=F.rank_txt(an["pillars"][n], uid))
+                                  for n, v in pil.items()) + '</div>',
                         unsafe_allow_html=True)
             for n, ks in an["pillar_def"].items():
-                with st.expander(f"{n} · {pil[n]:.0f}"):
-                    st.markdown("".join(F.bar_row(D.LABEL[k], an["pct"].loc[uid, k]) for k in ks)
-                                + '<div class="fx-note">Percentile in the CSV sample</div>', unsafe_allow_html=True)
+                with st.expander(f"{n} · {pil[n]:.0f}"):  # media de percentiles
+                    st.markdown("".join(F.bar_row(D.LABEL[k], an["pct"].loc[uid, k],
+                                                  rank_txt=F.rank_txt(an["pct"][k], uid)) for k in ks)
+                                + f'<div class="fx-note">P = percentile vs the {len(pdf)} {D.POOL_SHORT[pool]} in the '
+                                  f'CSV (P80 = better than 80%) · right: rank</div>', unsafe_allow_html=True)
         with right:
             st.markdown(F.pitch(p), unsafe_allow_html=True)
         st.write("")
@@ -276,7 +280,8 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
         cfg = {"player": "Jugador", "team": "Equipo", "age": st.column_config.NumberColumn("Edad", format="%d"),
                "positions": "Posiciones",
                "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d")}
-        cfg.update({D.LABEL[k]: st.column_config.ProgressColumn(D.LABEL[k], min_value=0, max_value=100, format="%d")
+        cfg.update({D.LABEL[k]: st.column_config.ProgressColumn(D.LABEL[k], min_value=0, max_value=100, format="P%d",
+                                                                help=f"Percentil vs {len(pdf)} jugadores del CSV")
                     for k in show})
         st.dataframe(t, column_config=cfg, hide_index=True, width="stretch", height=620)
         st.download_button("Descargar CSV", t.to_csv(index=False).encode(), f"csv_{pool}.csv", "text/csv")

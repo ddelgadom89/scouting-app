@@ -223,35 +223,40 @@ with tabF:
     st.markdown(F.CSS + F.header(p), unsafe_allow_html=True)
     st.write("")
     k1, k2, k3 = st.columns([1, 1.15, 2])
-    k1.markdown(F.ring(zpct, "OVERALL SCORE", f"Z-Rating {zr[uid]:.1f} · better than {zpct:.0f}% of "
-                       f"{D.POOL_SHORT[pool]} in the {league}"), unsafe_allow_html=True)
+    k1.markdown(F.ring(zpct, "OVERALL · PERCENTILE", f"Z-Rating {zr[uid]:.1f} · {rank}º of {len(zr)}: better than "
+                       f"{int((zr < zr[uid]).sum())} of the other {len(zr) - 1} {D.POOL_SHORT[pool]} in the {league}"),
+                unsafe_allow_html=True)
     k2.markdown(F.stats_card(p, zr[uid], rank, len(zr), pool), unsafe_allow_html=True)
     k3.markdown(F.value_card(p), unsafe_allow_html=True)
     st.write("")
     left, right = st.columns([2, 1])
     with left:
         ps = F.pillar_scores(an, uid)
-        rows = "".join(F.bar_row(name, ps[name]) for name in an["pillars"].columns)
+        rows = "".join(F.bar_row(name, ps[name], rank_txt=F.rank_txt(an["pillars"][name], uid))
+                       for name in an["pillars"].columns)
         st.markdown(f'<div class="fx-card"><div class="fx-title">PERFORMANCE</div>'
-                    f'<div class="fx-note" style="margin:-6px 0 6px">Score /100 = percentile vs {len(pdf)} '
-                    f'{D.POOL_SHORT[pool]} in the {league} (min. {minmin} mins)</div>{rows}</div>',
-                    unsafe_allow_html=True)
+                    f'<div class="fx-note" style="margin:-6px 0 6px">P = percentile vs the {len(pdf)} '
+                    f'{D.POOL_SHORT[pool]} in the {league} (min. {minmin} mins): P80 = better than 80% of them. '
+                    f'Right: rank in the sample.</div>{rows}</div>', unsafe_allow_html=True)
         for name, ks in D.pillars_for(pool).items():
             ks = [k for k in ks if k in an["keys"]]
             if not ks or name not in an["pillars"]:
                 continue
-            with st.expander(f"{name} · {ps[name]:.0f}"):
+            with st.expander(f"{name} · P{ps[name]:.0f}"):
                 st.markdown("".join(F.bar_row(D.LABEL[k] + (" (adj.)" if padj_on and k in D.PADJ_KEYS else ""),
-                                              an["pct"].loc[uid, k], C.fmt_val(k, p[k]), F.flag_html(flags.get(k)))
+                                              an["pct"].loc[uid, k], C.fmt_val(k, p[k]), F.flag_html(flags.get(k)),
+                                              F.rank_txt(pdf[k], uid, k not in D.INVERT))
                                     for k in ks)
-                            + '<div class="fx-note">Per 90 unless stated · percentile vs same group</div>',
-                            unsafe_allow_html=True)
+                            + f'<div class="fx-note">Grey: his value (per 90 unless stated) · P = percentile · right: '
+                              f'rank among {len(pdf)} {D.POOL_SHORT[pool]}</div>', unsafe_allow_html=True)
         if share_keys:
             rows = "".join(F.bar_row(D.LABEL[k].replace(" share", ""), share_pct.loc[uid, k],
-                                     "–" if pd.isna(p[k]) else f"{p[k]:.0f}%") for k in share_keys)
+                                     "–" if pd.isna(p[k]) else f"{p[k]:.0f}% of team",
+                                     rank_txt=F.rank_txt(pdf[k], uid)) for k in share_keys)
             st.markdown(f'<div class="fx-card" style="margin-top:14px"><div class="fx-title">SHARE OF TEAM OUTPUT</div>'
-                        f'<div class="fx-note" style="margin:-6px 0 6px">% of his team\'s per-match output he produces '
-                        f'per 90 (left) · score /100 = percentile vs same group. Removes the "strong team" effect.</div>'
+                        f'<div class="fx-note" style="margin:-6px 0 6px">Grey: % of his team\'s per-match output he '
+                        f'produces per 90 (a share) · P = percentile of that share vs the {len(pdf)} '
+                        f'{D.POOL_SHORT[pool]} (a ranking, not a %). Removes the "strong team" effect.</div>'
                         f'{rows}</div>', unsafe_allow_html=True)
     with right:
         st.markdown(F.pitch(p), unsafe_allow_html=True)
@@ -325,13 +330,14 @@ with tab3:
     t["% en su posición"] = (view["pos_share"] * 100).round(0)
     t["Formación equipo"] = view["formation"]
     t["Z-Rating"] = an["zr"].loc[view.index].round(1)
+    t["Puesto"] = an["zr"].rank(ascending=False, method="min").loc[view.index].astype(int).astype(str) + f" / {len(pdf)}"
     for c in an["pillars"]:
         t[c] = an["pillars"].loc[view.index, c].round(0)
     show = st.multiselect("Métricas", an["keys"] + share_keys, default=an["keys"][:6], format_func=D.LABEL.get)
     for k in show:
         t[D.LABEL[k]] = view[k].round(2 if k not in D.SHARE else 0)
         src = share_pct if k in D.SHARE else an["pct"]
-        t[f"{D.LABEL[k]} pct"] = src.loc[view.index, k].round(0)
+        t[f"{D.LABEL[k]} · percentil"] = src.loc[view.index, k].round(0)
     t = t.sort_values("Z-Rating", ascending=False)
     cfg = {"player": "Jugador", "team": "Equipo", "role": "Posición", "minutes": "Min",
            "age": st.column_config.NumberColumn("Edad", format="%d"),
@@ -339,8 +345,9 @@ with tab3:
            "market_value": st.column_config.NumberColumn("Valor (€)", format="compact"),
            "% en su posición": st.column_config.NumberColumn("% en su posición", format="%d%%"),
            "Z-Rating": st.column_config.ProgressColumn("Z-Rating", min_value=30, max_value=70, format="%.1f")}
-    cfg.update({f"{D.LABEL[k]} pct": st.column_config.ProgressColumn(f"{D.LABEL[k]} pct", min_value=0,
-                                                                      max_value=100, format="%d") for k in show})
+    cfg.update({f"{D.LABEL[k]} · percentil": st.column_config.ProgressColumn(
+        f"{D.LABEL[k]} · percentil", min_value=0, max_value=100, format="P%d",
+        help=f"Percentil vs los {len(pdf)} jugadores del grupo: P80 = supera al 80 %") for k in show})
     st.dataframe(t, column_config=cfg, hide_index=True, width="stretch", height=620)
     st.download_button("Descargar CSV", t.to_csv(index=False).encode(), f"{league}_{pool}.csv", "text/csv")
     if league in styles:

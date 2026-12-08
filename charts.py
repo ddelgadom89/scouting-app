@@ -153,7 +153,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     bx0, bx1 = 0.36, 0.86
     if not MODE["csv"]:
         fig.text(0.345, Y(y - 0.12), "per 90", fontsize=8, color=GREY, ha="right")
-    fig.text(0.868, Y(y - 0.12), "pct", fontsize=8, color=GREY)
+    fig.text(0.868, Y(y - 0.12), "percentile", fontsize=8, color=GREY)
     bars_top = y
     for name, ks in groups:
         y += 0.36
@@ -175,7 +175,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
             fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), bx1 - bx0, hh, color=TRACK, zorder=1))
             col = c2 if v >= 90 else c1
             fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), (bx1 - bx0) * v / 100, hh, color=col, zorder=2))
-            fig.text(0.868, Y(y), f"{v:.0f}", fontsize=11, fontweight="bold",
+            fig.text(0.868, Y(y), f"P{v:.0f}", fontsize=10.5, fontweight="bold",
                      color=c2 if v >= 90 else INK, va="center")
     y += 0.2
     for t in (0, 25, 50, 75, 100):
@@ -875,7 +875,7 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     card(c1x, y, c2x - 0.18, y + h["cards"])
     card(c2x, y, c3x - 0.18, y + h["cards"])
     card(c3x, y, R, y + h["cards"])
-    title(c1x + 0.25, y + 0.35, "OVERALL SCORE")
+    title(c1x + 0.25, y + 0.35, "OVERALL SCORE" if MODE["csv"] else "OVERALL · PERCENTILE")
     ax = fig.add_axes([X(c1x + 0.6), Y(y + 2.15), X(1.4), 1.4 / H])
     ax.set_zorder(10)
     ax.set_xlim(-1.2, 1.2)
@@ -884,9 +884,13 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     ax.axis("off")
     ax.add_patch(Wedge((0, 0), 1, 0, 360, width=0.28, color="#EDF0F3"))
     ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * zpct, 90, width=0.28, color=_fx_col(zpct)))
-    ax.text(0, 0.08, f"{zpct:.0f}", ha="center", va="center", fontsize=24, fontweight="bold", color=FX_INK)
-    ax.text(0, -0.35, "/100", ha="center", va="center", fontsize=8.5, color=FX_MUTED)
-    fig.text(X((c1x + c2x - 0.18) / 2), Y(y + 2.45), f"{SC} {zr[uid]:.1f} · better than {zpct:.0f}%",
+    ax.text(0, 0.08, ("" if MODE["csv"] else "P") + f"{zpct:.0f}", ha="center", va="center", fontsize=22,
+            fontweight="bold", color=FX_INK)
+    ax.text(0, -0.35, "score /100" if MODE["csv"] else "percentile", ha="center", va="center", fontsize=8,
+            color=FX_MUTED)
+    fig.text(X((c1x + c2x - 0.18) / 2), Y(y + 2.45),
+             (f"Mean percentile by pillar · {rank}º of {len(zr)}" if MODE["csv"] else
+              f"{SC} {zr[uid]:.1f} · {rank}º of {len(zr)} · better than {int((zr < zr[uid]).sum())} of {len(zr) - 1}"),
              fontsize=8, color=FX_MUTED, ha="center")
     title(c2x + 0.25, y + 0.35, "BASIC STATS")
     if MODE["csv"]:
@@ -944,7 +948,7 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     card(L, y, split - 0.18, y + h["perf"])
     card(split, y, R, y + h["perf"])
     title(L + 0.25, y + 0.35, "PERFORMANCE")
-    fig.text(X(L + 0.25), Y(y + 0.58), f"Score /100 = percentile vs {len(an['zr'])} {D.POOL_SHORT[pool]} in the "
+    fig.text(X(L + 0.25), Y(y + 0.58), f"P = percentile vs the {len(an['zr'])} {D.POOL_SHORT[pool]} in the "
              + (f"CSV ({league})" if MODE["csv"] else f"{league} (min. {minmin} mins)")
              + ("\nDefensive actions possession-adjusted" if padj and pool != "GK" else ""),
              fontsize=7.5, color=FX_MUTED, va="top", linespacing=1.5)
@@ -955,8 +959,8 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
         v = ps[name]
         fig.text(X(L + 0.25), Y(yy), name, fontsize=11, fontweight="bold", color=FX_INK, va="center")
         bar(bx0, bx1, yy, v, _fx_col(v), 0.14)
-        fig.text(X(split - 0.4), Y(yy), f"{v:.0f}", fontsize=11, fontweight="bold", color=FX_INK, va="center",
-                 ha="right")
+        fig.text(X(split - 0.4), Y(yy), ("" if MODE["csv"] else "P") + f"{v:.0f}", fontsize=11, fontweight="bold",
+                 color=FX_INK, va="center", ha="right")
         for k in ks:
             yy += 0.27
             v = an["pct"].loc[uid, k]
@@ -974,7 +978,7 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
             if not MODE["csv"]:
                 fig.text(X(bx0 - 0.12), Y(yy), fmt_val(k, p[k]), fontsize=7.8, color=FX_MUTED, va="center", ha="right")
             bar(bx0, bx1, yy, v, _fx_col(v), 0.09)
-            fig.text(X(split - 0.4), Y(yy), f"{v:.0f}", fontsize=9, fontweight="bold", color=FX_INK, va="center",
+            fig.text(X(split - 0.4), Y(yy), f"P{v:.0f}", fontsize=9, fontweight="bold", color=FX_INK, va="center",
                      ha="right")
         yy += 0.15
     # mapa de posiciones
@@ -1030,18 +1034,18 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     if share_keys:
         card(L, y, R, y + h["share"])
         title(L + 0.25, y + 0.35, "SHARE OF TEAM OUTPUT")
-        fig.text(X(L + 0.25), Y(y + 0.58), "% of his team's per-match output he produces per 90 · score /100 = "
-                 "percentile vs same group", fontsize=7.5, color=FX_MUTED)
+        fig.text(X(L + 0.25), Y(y + 0.58), "Grey: % of his team's per-match output he produces per 90 (a share) · "
+                 "P = percentile of that share vs same group (a ranking, not a %)", fontsize=7.5, color=FX_MUTED)
         yy = y + 0.6
         for k in share_keys:
             yy += 0.33
             v = share_pct.loc[uid, k]
             v = 0 if pd.isna(v) else v
             fig.text(X(L + 0.25), Y(yy), D.LABEL[k].replace(" share", ""), fontsize=10, color=FX_INK, va="center")
-            fig.text(X(L + 3.2), Y(yy), "–" if pd.isna(p[k]) else f"{p[k]:.0f}%", fontsize=9, color=FX_MUTED,
-                     va="center", ha="right")
+            fig.text(X(L + 3.2), Y(yy), "–" if pd.isna(p[k]) else f"{p[k]:.0f}% of team", fontsize=9,
+                     color=FX_MUTED, va="center", ha="right")
             bar(L + 3.4, R - 0.85, yy, v, _fx_col(v), 0.12)
-            fig.text(X(R - 0.3), Y(yy), f"{v:.0f}", fontsize=10, fontweight="bold", color=FX_INK, va="center",
+            fig.text(X(R - 0.3), Y(yy), f"P{v:.0f}", fontsize=10, fontweight="bold", color=FX_INK, va="center",
                      ha="right")
         y += h["share"] + gap
 
@@ -1086,6 +1090,8 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     if len(sims):
         card(L, y, R, y + h["sims"])
         title(L + 0.25, y + 0.35, "SIMILAR PROFILES")
+        fig.text(X(R - 0.3), Y(y + 0.35), "similarity 0–100 (not a percentile)", fontsize=7.5, color=FX_MUTED,
+                 ha="right")
         yy = y + 0.45
         for _, r_ in sims.iterrows():
             yy += 0.42
