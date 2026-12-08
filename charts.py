@@ -21,6 +21,22 @@ if os.path.exists(_FONT):
 else:
     TITLE_FONT = "DejaVu Sans"
 
+# modo de datos: FotMob (por defecto) o CSV externo (percentiles, sin minutos ni valores p90)
+MODE = dict(csv=False, source="FotMob", score="Z-Rating", pillars=None, max_per_pillar=None)
+
+
+def set_csv_mode(source, pillars_fn, max_per_pillar=6):
+    MODE.update(csv=True, source=source, score="Score", pillars=pillars_fn, max_per_pillar=max_per_pillar)
+
+
+def _pillars(pool):
+    return MODE["pillars"](pool) if MODE["pillars"] else D.pillars_for(pool)
+
+
+def _is_pctkey(k):
+    return str(k).startswith("wy_")
+
+
 ROLE_NOUN = {"W": "winger", "ST": "striker", "CAM": "midfielder", "DM": "No. 6", "FB": "full-back",
              "CB": "centre-back", "GK": "goalkeeper"}
 ORD = lambda n: f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"  # noqa: E731
@@ -59,10 +75,11 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
            w_profile=0.7, padj=False):
     plt.rcParams.update({"font.family": "DejaVu Sans"})
     uid = p.name
-    pil_def = D.pillars_for(pool)
-    groups = [(name, [k for k in ks if k in an["keys"]]) for name, ks in pil_def.items()]
+    pil_def = _pillars(pool)
+    groups = [(name, [k for k in ks if k in an["keys"]][: MODE["max_per_pillar"] or 99]) for name, ks in pil_def.items()]
     groups = [(n, ks) for n, ks in groups if ks]
     zr = an["zr"].sort_values(ascending=False)
+    SC = MODE["score"]
     rank = int((zr > zr[uid]).sum()) + 1
     top = list(zr.index[:10])
     extra = uid not in top
@@ -99,7 +116,10 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     if info:
         fig.text(x0, Y(1.58), "  ·  ".join(info), fontsize=8.5, color=LIGHT)
     age = [] if pd.isna(p.get("age")) else [("Age", f"{int(p['age'])}")]
-    if pool == "GK":
+    if MODE["csv"]:
+        figs = age + [("Score", f"{zr[uid]:.0f}"), ("Rank", f"{rank}/{len(zr)}")] + \
+            [(D.PILLAR_SHORT.get(c_, c_[:4]), f"{an['pillars'].loc[uid, c_]:.0f}") for c_ in an["pillars"].columns]
+    elif pool == "GK":
         figs = age + [("Minutes", f"{p['minutes']:,}"), ("Games", f"{p['matches']}"),
                 ("Clean sheets", f"{int(p['cs_tot'])}"),
                 ("Save %", fmt_val("savepct", p.get("savepct"))),
@@ -131,7 +151,8 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     # barras
     y = 3.0 + 0.4
     bx0, bx1 = 0.36, 0.86
-    fig.text(0.345, Y(y - 0.12), "per 90", fontsize=8, color=GREY, ha="right")
+    if not MODE["csv"]:
+        fig.text(0.345, Y(y - 0.12), "per 90", fontsize=8, color=GREY, ha="right")
     fig.text(0.868, Y(y - 0.12), "pct", fontsize=8, color=GREY)
     bars_top = y
     for name, ks in groups:
@@ -146,8 +167,10 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
             y += 0.27
             v = an["pct"].loc[uid, k]
             v = 0 if pd.isna(v) else v
-            fig.text(0.295, Y(y), D.LABEL[k], fontsize=10.5, color=INK, ha="right", va="center")
-            fig.text(0.345, Y(y), fmt_val(k, p[k]), fontsize=8.5, color=GREY, ha="right", va="center")
+            lab_ = D.LABEL[k] if len(D.LABEL[k]) <= 30 else D.LABEL[k][:29] + "…"
+            fig.text(0.295, Y(y), lab_, fontsize=10.5 if len(lab_) <= 24 else 9, color=INK, ha="right", va="center")
+            if not MODE["csv"]:
+                fig.text(0.345, Y(y), fmt_val(k, p[k]), fontsize=8.5, color=GREY, ha="right", va="center")
             hh = 0.17 / H
             fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), bx1 - bx0, hh, color=TRACK, zorder=1))
             col = c2 if v >= 90 else c1
@@ -161,17 +184,19 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         fig.add_artist(plt.Line2D([xx, xx], [Y(y), Y(y + 0.05)], color="#999999", lw=0.8))
         fig.text(xx, Y(y + 0.2), str(t), fontsize=8.5, color=GREY, ha="center")
     fig.add_artist(plt.Line2D([bx0, bx1], [Y(y), Y(y)], color="#999999", lw=0.8))
-    fig.text(0.935, Y(y + 0.47), f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the {p['league']} "
-             f"(min. {minmin} mins). Red = top 10%.", fontsize=8.5, color=GREY, ha="right")
+    cap = (f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the CSV ({p['league']}). Red = top 10%." if MODE["csv"]
+           else f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the {p['league']} (min. {minmin} mins). Red = top 10%.")
+    fig.text(0.935, Y(y + 0.47), cap, fontsize=8.5, color=GREY, ha="right")
     y += 0.75
 
     # ranking Z-Rating
     y += 0.3
     hline(y)
     y += 0.55
-    fig.text(0.07, Y(y), f"Z-Rating ranking: {p['league']}", fontsize=15, fontweight="bold", color=INK)
+    fig.text(0.07, Y(y), f"{SC} ranking: {p['league']}", fontsize=15, fontweight="bold", color=INK)
     y += 0.3
-    fig.text(0.07, Y(y), f"{D.POOL_LABEL[pool]}, min. {minmin} mins. 50 = position average.",
+    fig.text(0.07, Y(y), (f"{D.POOL_LABEL[pool]} in the CSV. Score = mean percentile by pillar, weighted by position."
+                          if MODE["csv"] else f"{D.POOL_LABEL[pool]}, min. {minmin} mins. 50 = position average."),
              fontsize=9, color=GREY)
     y += 0.45
     pcols = list(an["pillars"].columns)
@@ -179,7 +204,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     for xx, c in zip(pxs, pcols):
         fig.text(xx, Y(y), D.PILLAR_SHORT[c], fontsize=7.5, fontweight="bold", color=GREY, ha="center")
     zx = 0.555 + len(pcols) * 0.06 + 0.005
-    fig.text(zx, Y(y), "Z-RATING", fontsize=7.5, fontweight="bold", color=GREY)
+    fig.text(zx, Y(y), SC.upper(), fontsize=7.5, fontweight="bold", color=GREY)
     y += 0.12
     zmax = zr.iloc[0]
 
@@ -220,10 +245,13 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         fig.text(0.07, Y(y), f"Most similar profiles in {sim_scope}", fontsize=15, fontweight="bold", color=INK)
         y += 0.3
         how = ("Pillar-balanced cosine similarity" if w_profile >= 1 else
-               f"{w_profile:.0%} profile (pillar-balanced cosine) + {1 - w_profile:.0%} level (league-adjusted)")
-        fig.text(0.07, Y(y), f"Same position, min. {minmin} mins. {how},", fontsize=9, color=GREY)
+               f"{w_profile:.0%} profile (pillar-balanced cosine) + {1 - w_profile:.0%} level "
+               + ("(overall score)" if MODE["csv"] else "(league-adjusted)"))
+        fig.text(0.07, Y(y), f"Same position{'' if MODE['csv'] else f', min. {minmin} mins'}. {how},", fontsize=9,
+                 color=GREY)
         y += 0.25
-        fig.text(0.07, Y(y), f"{n_sim_keys} metrics standardised within each league.", fontsize=9, color=GREY)
+        fig.text(0.07, Y(y), f"{n_sim_keys} metrics " + ("(percentiles from the CSV)." if MODE["csv"]
+                                                         else "standardised within each league."), fontsize=9, color=GREY)
         y += 0.02
         for _, r in sims.iterrows():
             y += 0.72
@@ -250,10 +278,13 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     # pie
     hline(H - 0.62)
     adjtxt = " Defensive actions possession-adjusted." if padj and pool != "GK" else ""
-    fig.text(0.07, Y(H - 0.38), f"Data: FotMob, {p['updated']}. Per 90 unless stated.{adjtxt} Made with Python & matplotlib.",
+    foot1 = (f"Data: {MODE['source']}. Percentiles from the CSV. Made with Python & matplotlib." if MODE["csv"] else
+             f"Data: FotMob, {p['updated']}. Per 90 unless stated.{adjtxt} Made with Python & matplotlib.")
+    fig.text(0.07, Y(H - 0.38), foot1,
              fontsize=7.5, color=GREY)
-    fig.text(0.07, Y(H - 0.2), f"Z-Rating: own z-score/pillar model vs {p['league']} players in the same "
-             f"position, 50 = average.", fontsize=7.5, color=GREY)
+    foot2 = ("Score: mean of percentiles by pillar, weighted by position (0–100)." if MODE["csv"] else
+             f"Z-Rating: own z-score/pillar model vs {p['league']} players in the same position, 50 = average.")
+    fig.text(0.07, Y(H - 0.2), foot2, fontsize=7.5, color=GREY)
     fig.text(0.93, Y(H - 0.3), handle, fontsize=10, fontweight="bold", color=INK, ha="right")
     return _png(fig, "white")
 
@@ -329,7 +360,7 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
     _img(fig, league_logo, 0.085, Y(0.72), 0.9, 0.9, W, H)
     fig.text(0.155, Y(0.92), meta["title"].upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
     fig.text(0.155, Y(1.22), f"{league} {season} · Complete "
-             f"{ROLE_NOUN[pool]} Index (0–100) = {X} + {Yn} · FotMob percentiles", fontsize=9, color=MUTED)
+             f"{ROLE_NOUN[pool]} Index (0–100) = {X} + {Yn} · {MODE['source']} percentiles", fontsize=9, color=MUTED)
     y = _insights_box(fig, 0.04, 0.9, 1.45, lines, Y, H)
 
     cols = {"A": 0.53, "B": 0.61, "k1": 0.70, "k2": 0.78, "min": 0.86, "idx": 0.935}
@@ -340,7 +371,7 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
         fig.add_artist(plt.Line2D([cols[a] - 0.035, cols[b] + 0.035], [Y(y + 0.08)] * 2, color="#35405A", lw=0.8))
     y += 0.35
     heads = {"A": X, "B": Yn, "k1": f"{D.LABEL.get(meta['k1'], '')}", "k2": f"{D.LABEL.get(meta['k2'], '')}",
-             "min": "MINS", "idx": "INDEX"}
+             "min": "AGE" if MODE["csv"] else "MINS", "idx": "INDEX"}
     for k, t in heads.items():
         words = t.upper().split()
         if len(words) > 1 and k != "idx":
@@ -365,7 +396,8 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
             v = 0 if pd.isna(v) else v
             fig.text(cols[k], Y(y), f"{v:.0f}", fontsize=11.5, fontweight="bold", ha="center", va="center",
                      color=TEAL if v >= 85 else TXT)
-        fig.text(cols["min"], Y(y), f"{pl['minutes']:,}", fontsize=10, color=MUTED, ha="center", va="center")
+        mval = ("–" if pd.isna(pl.get("age")) else f"{int(pl['age'])}") if MODE["csv"] else f"{int(pl['minutes']):,}"
+        fig.text(cols["min"], Y(y), mval, fontsize=10, color=MUTED, ha="center", va="center")
         s = 0.46
         ax = fig.add_axes([cols["idx"] - s / W / 2, Y(y) - s / H / 2, s / W, s / H])
         ax.set_zorder(5)
@@ -377,9 +409,12 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
         ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * q["Index"], 90, width=0.22, color=TEAL))
         ax.text(0, 0, f"{q['Index']:.0f}", ha="center", va="center", fontsize=10, fontweight="bold", color=TXT)
 
-    fig.text(0.04, Y(H - 0.5), _formula(meta), fontsize=6.5, color=MUTED)
-    fig.text(0.04, Y(H - 0.3), f"Sample: {len(rs)} {D.POOL_SHORT[pool]} with ≥{minmin} mins in the {league}. "
-             f"Scores rescaled 0–100 (best = 100). Green = 85+. Data: FotMob.", fontsize=6.5, color=MUTED)
+    ftxt = _formula(meta)
+    fig.text(0.04, Y(H - 0.5), ftxt if len(ftxt) <= 210 else ftxt[:207] + "…", fontsize=6.5, color=MUTED)
+    smp = (f"Sample: {len(rs)} {D.POOL_SHORT[pool]} in the CSV ({league})." if MODE["csv"] else
+           f"Sample: {len(rs)} {D.POOL_SHORT[pool]} with ≥{minmin} mins in the {league}.")
+    fig.text(0.04, Y(H - 0.3), f"{smp} Scores rescaled 0–100 (best = 100). Green = 85+. Data: {MODE['source']}.",
+             fontsize=6.5, color=MUTED)
     fig.text(0.96, Y(H - 0.3), handle, fontsize=8, color=TXT, ha="right", fontweight="bold")
     return _png(fig, BG)
 
@@ -415,8 +450,9 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
     fig = plt.figure(figsize=(W, H), facecolor=BG)
     Y = lambda y: 1 - y / H  # noqa: E731
     fig.text(0.05, Y(0.8), f"{X} vs {Yn}".upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
-    fig.text(0.05, Y(1.1), f"{league} {D.POOL_SHORT[pool]} · role scores 0–100 built from FotMob percentiles "
-             f"among the {len(rs)} players with ≥{minmin} mins", fontsize=9, color=MUTED)
+    fig.text(0.05, Y(1.1), f"{league} {D.POOL_SHORT[pool]} · role scores 0–100 built from {MODE['source']} percentiles "
+             + (f"among the {len(rs)} players in the CSV" if MODE["csv"] else
+                f"among the {len(rs)} players with ≥{minmin} mins"), fontsize=9, color=MUTED)
     ytop = _insights_box(fig, 0.05, 0.95, 1.3, lines, Y, H) + 0.25
 
     ax = fig.add_axes([0.08, 0.075, 0.87, Y(ytop) - 0.075])
@@ -441,8 +477,10 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.tick_params(colors=MUTED, labelsize=9, length=0)
-    comp = lambda name: ", ".join(D.LABEL[k] if D.LABEL[k].startswith("x") else D.LABEL[k].lower()  # noqa: E731
-                                  for k in meta["used"][name])
+    def comp(name):
+        ks = list(meta["used"][name])
+        txt = ", ".join(D.LABEL[k] if D.LABEL[k].startswith("x") else D.LABEL[k].lower() for k in ks[:3])
+        return txt + ("…" if len(ks) > 3 else "")
     ax.set_xlabel(f"{X.upper()} →  ({comp(X)})", color=TXT, fontsize=9.5, labelpad=8)
     ax.set_ylabel(f"{Yn.upper()} →  ({comp(Yn)})", color=TXT, fontsize=9.5, labelpad=8)
 
@@ -471,8 +509,9 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
         placed.append((x, ly))
         ax.text(x, ly, short, ha="center", va=va, fontsize=8.5 if hl else 7.5, fontweight="bold",
                 color=TEAL if hl else TXT, zorder=7)
-    fig.text(0.05, 0.018, f"Sample: {len(rs)} {D.POOL_SHORT[pool]} (≥{minmin} mins) · names: top {n} by index · "
-             f"role scores rescaled 0–100 · Data: FotMob · {handle}", fontsize=7, color=MUTED)
+    mins_t = "" if MODE["csv"] else f" (≥{minmin} mins)"
+    fig.text(0.05, 0.018, f"Sample: {len(rs)} {D.POOL_SHORT[pool]}{mins_t} · names: top {n} by index · "
+             f"role scores rescaled 0–100 · Data: {MODE['source']} · {handle}", fontsize=7, color=MUTED)
     return _png(fig, BG)
 
 
@@ -501,8 +540,9 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
     lx = D.LABEL[xk] if D.LABEL[xk].startswith("x") else D.LABEL[xk].lower()
     ly = D.LABEL[yk] if D.LABEL[yk].startswith("x") else D.LABEL[yk].lower()
     fig.text(0.05, Y(0.85), title.upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
-    per = "" if (xk in D.SHARE and yk in D.SHARE) else ", per 90"
-    fig.text(0.05, Y(1.18), f"{league} {season} · {D.LABEL[yk]} against {lx}{per} · {minmin}+ minutes · "
+    per = ", percentiles" if MODE["csv"] else ("" if (xk in D.SHARE and yk in D.SHARE) else ", per 90")
+    mins_t = "CSV sample" if MODE["csv"] else f"{minmin}+ minutes"
+    fig.text(0.05, Y(1.18), f"{league} {season} · {D.LABEL[yk]} against {lx}{per} · {mins_t} · "
              f"{len(d)} {D.POOL_SHORT.get(pool, 'players')}", fontsize=9.5, color=MUTED)
     ax = fig.add_axes([0.08, 0.095, 0.88, Y(1.55) - 0.095])
     ax.set_facecolor(BG)
@@ -523,15 +563,16 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
             fontsize=8, color=MUTED, zorder=3)
     ax.axvline(ax_avg, color="#56607A", ls=":", lw=1, zorder=1)
     ax.axhline(ay_avg, color="#56607A", ls=":", lw=1, zorder=1)
-    ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
-    ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:.2f}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
+    af = ".0f" if _is_pctkey(xk) else ".2f"
+    ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:{af}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
+    ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:{'.0f' if _is_pctkey(yk) else '.2f'}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
             ha="right", zorder=11)
     ax.text(xmin - px * 0.6, ymax + py * 1.3, f"{D.LABEL[yk]} first", color=MUTED, fontsize=8.5, va="top",
             fontweight="bold")
     ax.text(xmax + px * 1.3, ymin - py * 0.6, f"{D.LABEL[xk]} first", color=MUTED, fontsize=8.5, ha="right",
             fontweight="bold")
     ax.tick_params(colors=MUTED, labelsize=9, length=0)
-    unit = lambda k: " (% of team) →" if k in D.SHARE else " per 90 →"  # noqa: E731
+    unit = lambda k: " (% of team) →" if k in D.SHARE else (" (percentile) →" if _is_pctkey(k) else " per 90 →")  # noqa: E731
     ax.set_xlabel(f"{D.LABEL[xk]}{unit(xk)}", color=TXT, fontsize=10, labelpad=8)
     ax.set_ylabel(f"{D.LABEL[yk]}{unit(yk)}", color=TXT, fontsize=10, labelpad=8)
     # quién lleva nombre (prioridad: destacados, extremos, top fifth, mejores por suma de percentiles)
@@ -612,16 +653,17 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
                                     boxstyle="round,pad=0,rounding_size=0.012", fc=PANEL, ec=ORANGE, lw=1.3, zorder=9))
         ax.text(cx - bw / 2 + 0.012, cy + bh / 2 - 0.016, f"MOST {D.LABEL[k].upper()}", transform=ax.transAxes,
                 fontsize=7, color=ORANGE, fontweight="bold", va="top", zorder=10)
-        vfmt = lambda kk, v: f"{v:.0f}%" if kk in D.SHARE else f"{v:.2f}"  # noqa: E731
+        vfmt = lambda kk, v: f"{v:.0f}%" if kk in D.SHARE else (f"{v:.0f}" if _is_pctkey(kk) else f"{v:.2f}")  # noqa: E731
         ax.text(cx - bw / 2 + 0.012, cy + 0.0, f"{r['player']} {vfmt(k, r[k])}", transform=ax.transAxes, fontsize=9.5,
                 color=TXT, fontweight="bold", va="center", zorder=10)
         ax.text(cx - bw / 2 + 0.012, cy - bh / 2 + 0.014,
-                f"with {vfmt(other, r[other])} {oth}" + ("" if other in D.SHARE else " per 90"),
+                (f"with percentile {r[other]:.0f} in {oth}" if _is_pctkey(other) else
+                 f"with {vfmt(other, r[other])} {oth}" + ("" if other in D.SHARE else " per 90")),
                 transform=ax.transAxes, fontsize=7.5, color=MUTED, va="bottom", zorder=10)
     young_note = f" Orange name: {young} or under." if d["age"].notna().any() else ""
     fig.text(0.05, 0.03, f"Dotted lines: average of all {len(P)} players in the sample.{young_note} "
              f"Shaded box: top fifth for both measures.", fontsize=7.5, color=MUTED)
-    fig.text(0.05, 0.014, "Data: FotMob · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
+    fig.text(0.05, 0.014, f"Data: {MODE['source']} · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
     fig.text(0.96, 0.018, handle, fontsize=8.5, color=TXT, ha="right", fontweight="bold")
     return _png(fig, BG)
 
@@ -711,9 +753,10 @@ def venn(view, pct_all, keys, league, season, minmin, handle, crest, pool, q=75)
         if len(us) > cap:
             ax.text(cx, cy - (rows / 2 + 0.25) * dy, f"+{len(us) - cap} more", ha="center", fontsize=7,
                     color=MUTED, zorder=7)
-    fig.text(0.05, 0.05, f"{len(view)} {league} {D.POOL_SHORT[pool]} with {minmin}+ minutes. Each circle holds the "
+    mins_t = "in the CSV" if MODE["csv"] else f"with {minmin}+ minutes"
+    fig.text(0.05, 0.05, f"{len(view)} {league} {D.POOL_SHORT[pool]} {mins_t}. Each circle holds the "
              f"top quarter (75th percentile+) for its measure.", fontsize=8, color=MUTED)
-    fig.text(0.05, 0.03, "Data: FotMob · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
+    fig.text(0.05, 0.03, f"Data: {MODE['source']} · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
     fig.text(0.95, 0.035, handle, fontsize=8.5, color=TXT, ha="right", fontweight="bold")
     return _png(fig, BG)
 
@@ -752,9 +795,10 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     uid = p.name
     zr = an["zr"]
     rank = int((zr > zr[uid]).sum()) + 1
-    zpct = zr.rank(pct=True)[uid] * 100
-    groups = [(n, [k for k in ks if k in an["keys"]]) for n, ks in D.pillars_for(pool).items()]
+    zpct = zr[uid] if MODE["csv"] else zr.rank(pct=True)[uid] * 100
+    groups = [(n, [k for k in ks if k in an["keys"]]) for n, ks in _pillars(pool).items()]
     groups = [(n, ks) for n, ks in groups if ks and n in an["pillars"]]
+    SC = MODE["score"]
     n_rows = sum(1 + len(ks) for _, ks in groups)
     wrapped = [textwrap.wrap(n, 125) for n in notes]
     n_note_lines = sum(len(w) for w in wrapped) or 1
@@ -768,7 +812,7 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     PERF_H = 0.8 + sum(0.47 + 0.27 * len(ks) for _, ks in groups) + 0.3
     h = {"head": 1.55, "cards": 2.75, "perf": max(PERF_H, 4.6),
          "share": (0.95 + 0.33 * len(share_keys)) if share_keys else 0,
-         "ctx": 0.8 + 0.24 * n_note_lines,
+         "ctx": 0 if MODE["csv"] else 0.8 + 0.24 * n_note_lines,
          "style": (1.1 + 0.25 * int(np.ceil(len(style_rows) / 2))) if style_rows else 0,
          "sims": (0.8 + 0.42 * len(sims)) if len(sims) else 0}
     gap = 0.22
@@ -806,6 +850,9 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     img = crest(p["team_id"])
     if img is not None:
         ax.imshow(img, extent=(-0.68, 0.68, -0.68, 0.68), zorder=3)
+    else:
+        ini = "".join(w_[0] for w_ in str(p["team"]).split()[:2]).upper()
+        ax.text(0, 0, ini, ha="center", va="center", fontsize=20, fontweight="bold", color=FX_NAVY, zorder=3)
     fig.text(X(L + 1.6), Y(y + 0.55), p["player"].upper(), fontsize=21, fontweight="bold", color="white")
     fig.text(X(L + 1.6), Y(y + 0.92), p["team"], fontsize=13, fontweight="bold", color="white")
     tw = len(p["team"]) * 0.105 + 0.25
@@ -839,11 +886,20 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * zpct, 90, width=0.28, color=_fx_col(zpct)))
     ax.text(0, 0.08, f"{zpct:.0f}", ha="center", va="center", fontsize=24, fontweight="bold", color=FX_INK)
     ax.text(0, -0.35, "/100", ha="center", va="center", fontsize=8.5, color=FX_MUTED)
-    fig.text(X((c1x + c2x - 0.18) / 2), Y(y + 2.45), f"Z-Rating {zr[uid]:.1f} · better than {zpct:.0f}%",
+    fig.text(X((c1x + c2x - 0.18) / 2), Y(y + 2.45), f"{SC} {zr[uid]:.1f} · better than {zpct:.0f}%",
              fontsize=8, color=FX_MUTED, ha="center")
     title(c2x + 0.25, y + 0.35, "BASIC STATS")
-    rows = [("MINUTES", f"{p['minutes']:,}"), ("GAMES", f"{p['matches']}")]
-    if pool == "GK":
+    if MODE["csv"]:
+        rows = [("AGE", "–" if pd.isna(p.get("age")) else f"{int(p['age'])}"), ("POSITIONS", str(p.get("positions", ""))[:18]),
+                ("TEAM", str(p["team"])[:20]), ("LEAGUE", str(p["league"])[:20])]
+        if isinstance(p.get("country"), str):
+            rows.append(("COUNTRY", p["country"][:20]))
+        rows += [(D.PILLAR_SHORT.get(c_, c_[:4]).upper(), f"{an['pillars'].loc[uid, c_]:.0f}") for c_ in an["pillars"]]
+    else:
+        rows = [("MINUTES", f"{p['minutes']:,}"), ("GAMES", f"{p['matches']}")]
+    if MODE["csv"]:
+        pass
+    elif pool == "GK":
         rows += [("CLEAN SHEETS", f"{int(p['cs_tot'])}")]
         if pd.notna(p.get("savepct")):
             rows.append(("SAVE %", f"{p['savepct']:.0f}%"))
@@ -853,9 +909,9 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
             rows.append(("XG", f"{p['xg_tot']:.1f}"))
         if pd.notna(p.get("xa_tot")):
             rows.append(("XA", f"{p['xa_tot']:.1f}"))
-    if pd.notna(p.get("rating")):
+    if pd.notna(p.get("rating")) and not MODE["csv"]:
         rows.append(("FOTMOB RATING", f"{p['rating']:.2f}"))
-    rows.append(("Z-RATING", f"{zr[uid]:.1f} · {rank}º/{len(zr)}"))
+    rows.append((SC.upper(), f"{zr[uid]:.1f} · {rank}º/{len(zr)}"))
     step = min(0.27, 2.1 / len(rows))
     for i, (k, v) in enumerate(rows):
         yy = y + 0.75 + i * step
@@ -870,8 +926,13 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
         form, fsub = p["formation"], f"{round(p['formation_share'] * nn)} of {nn} games"
     share = f"{p['pos_share']:.0%}" if pd.notna(p.get("pos_share")) else "–"
     cw = (R - c3x) / 3
-    for i, (v, lab1, lab2) in enumerate([(mvt, "MARKET VALUE", "(FOTMOB)"), (form, p["team"][:22].upper(), fsub.upper()),
-                                         (share, "MINS IN MAIN", "POSITION")]):
+    items = [(mvt, "MARKET VALUE", "(FOTMOB)"), (form, p["team"][:22].upper(), fsub.upper()),
+             (share, "MINS IN MAIN", "POSITION")]
+    if MODE["csv"]:
+        best = an["pillars"].loc[uid].idxmax()
+        items = [(f"{zr[uid]:.0f}", SC.upper(), "/100"), (f"{rank}º/{len(zr)}", "RANK IN", "THE CSV"),
+                 (f"{an['pillars'].loc[uid, best]:.0f}", "BEST PILLAR", best.upper())]
+    for i, (v, lab1, lab2) in enumerate(items):
         xx = c3x + cw * (i + 0.5)
         fig.text(X(xx), Y(y + 1.15), v, fontsize=21, fontweight="bold", color=FX_INK, ha="center")
         fig.text(X(xx), Y(y + 1.5), lab1, fontsize=7, color=FX_MUTED, ha="center")
@@ -884,7 +945,8 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
     card(split, y, R, y + h["perf"])
     title(L + 0.25, y + 0.35, "PERFORMANCE")
     fig.text(X(L + 0.25), Y(y + 0.58), f"Score /100 = percentile vs {len(an['zr'])} {D.POOL_SHORT[pool]} in the "
-             f"{league} (min. {minmin} mins)" + ("\nDefensive actions possession-adjusted" if padj and pool != "GK" else ""),
+             + (f"CSV ({league})" if MODE["csv"] else f"{league} (min. {minmin} mins)")
+             + ("\nDefensive actions possession-adjusted" if padj and pool != "GK" else ""),
              fontsize=7.5, color=FX_MUTED, va="top", linespacing=1.5)
     yy = y + 0.8
     bx0, bx1 = L + 2.9, split - 0.75
@@ -909,7 +971,8 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
             if arrow:
                 fig.text(X(L + 0.45 + len(lab) * 0.068), Y(yy), arrow, fontsize=9, fontweight="bold", va="center",
                          color="#E07B39" if "↑" in arrow else "#3B82C4")
-            fig.text(X(bx0 - 0.12), Y(yy), fmt_val(k, p[k]), fontsize=7.8, color=FX_MUTED, va="center", ha="right")
+            if not MODE["csv"]:
+                fig.text(X(bx0 - 0.12), Y(yy), fmt_val(k, p[k]), fontsize=7.8, color=FX_MUTED, va="center", ha="right")
             bar(bx0, bx1, yy, v, _fx_col(v), 0.09)
             fig.text(X(split - 0.4), Y(yy), f"{v:.0f}", fontsize=9, fontweight="bold", color=FX_INK, va="center",
                      ha="right")
@@ -955,7 +1018,8 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
         if c_ == main:
             ax.add_patch(Circle((xx, yy2), 9 + 7 * s_, fill=False, ec="#F2C94C", lw=2.2, zorder=4))
         ax.text(xx, yy2, f"{s_:.0%}", ha="center", va="center", fontsize=7.5, fontweight="bold", color="white", zorder=5)
-    src = {"lineups": "From starting line-ups: % of minutes per position.", "squad": "Squad position.",
+    src = {"csv": "Positions listed in the CSV (first = main).",
+           "lineups": "From starting line-ups: % of minutes per position.", "squad": "Squad position.",
            "est": "Estimated position.", "gk": "Goalkeeper."}.get(p.get("pos_src"), "")
     fig.text(X(split + 0.25), Y(y + 0.85 + ph), src, fontsize=7, color=FX_MUTED)
     fig.text(X(split + 0.25), Y(y + 1.05 + ph), "Attacking upwards · yellow ring = main position", fontsize=7,
@@ -981,18 +1045,19 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
                      ha="right")
         y += h["share"] + gap
 
-    # --- contexto
-    card(L, y, R, y + h["ctx"])
-    title(L + 0.25, y + 0.35, "CONTEXT · HOW HIS TEAM SHAPES THE NUMBERS")
-    yy = y + 0.45
-    if not wrapped:
-        yy += 0.24
-        fig.text(X(L + 0.25), Y(yy), "No strong style effects detected for his team.", fontsize=9, color=FX_INK)
-    for lines in wrapped:
-        for j, ln in enumerate(lines):
+    # --- contexto (no aplica a CSV externo)
+    if h["ctx"]:
+        card(L, y, R, y + h["ctx"])
+        title(L + 0.25, y + 0.35, "CONTEXT · HOW HIS TEAM SHAPES THE NUMBERS")
+        yy = y + 0.45
+        if not wrapped:
             yy += 0.24
-            fig.text(X(L + 0.25), Y(yy), ("•  " if j == 0 else "    ") + ln, fontsize=9, color=FX_INK)
-    y += h["ctx"] + gap
+            fig.text(X(L + 0.25), Y(yy), "No strong style effects detected for his team.", fontsize=9, color=FX_INK)
+        for lines in wrapped:
+            for j, ln in enumerate(lines):
+                yy += 0.24
+                fig.text(X(L + 0.25), Y(yy), ("•  " if j == 0 else "    ") + ln, fontsize=9, color=FX_INK)
+        y += h["ctx"] + gap
 
     # --- estilo del equipo (CSV)
     if style_rows:
@@ -1033,7 +1098,9 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
                      va="center", ha="right")
         y += h["sims"] + gap
 
-    fig.text(X(L), Y(H - 0.2), f"Data: FotMob, {p['updated']}. Per 90 unless stated. ↑ boosted / ↓ understated by "
-             f"team style. Made with Python & matplotlib.", fontsize=7, color=FX_MUTED)
+    fig.text(X(L), Y(H - 0.2), (f"Data: {MODE['source']}. Percentiles from the CSV. Made with Python & matplotlib."
+                                if MODE["csv"] else
+                                f"Data: FotMob, {p['updated']}. Per 90 unless stated. ↑ boosted / ↓ understated by "
+                                f"team style. Made with Python & matplotlib."), fontsize=7, color=FX_MUTED)
     fig.text(X(R), Y(H - 0.2), handle, fontsize=9, fontweight="bold", color=FX_INK, ha="right")
     return _png(fig, FX_BG)

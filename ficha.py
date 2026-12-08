@@ -46,6 +46,8 @@ def esc(s):
 
 
 def crest_url(team_id):
+    if pd.isna(team_id):  # CSV externo: sin escudo
+        return "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'></svg>"
     return f"https://images.fotmob.com/image_resources/logo/teamlogo/{int(team_id)}.png"
 
 
@@ -194,7 +196,8 @@ def pitch(p):
         dots += (f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{9 + 7 * s:.0f}" fill="{GREEN}" fill-opacity="{a:.2f}"{ring_}/>'
                  f'<text x="{x:.0f}" y="{y + 4:.0f}" text-anchor="middle" font-size="10.5" font-weight="700" '
                  f'fill="white">{s:.0%}</text>')
-    src = {"lineups": "From starting line-ups: % of minutes in each position.",
+    src = {"csv": "Positions listed in the CSV (first = main).",
+           "lineups": "From starting line-ups: % of minutes in each position.",
            "squad": "Squad position (line-up data not available yet).",
            "est": "Estimated position (no squad data yet).", "gk": "Goalkeeper."}.get(p.get("pos_src"), "")
     return f"""<div class="fx-card"><div class="fx-title">POSITIONS</div>

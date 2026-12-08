@@ -21,3 +21,10 @@ Para cada métrica se calcula el z-score frente a los jugadores de la misma liga
 - `positions.yml` en `.github/workflows/`
 
 Después ejecútalo una vez desde la pestaña Actions → «FotMob posiciones» → *Run workflow*. A partir de ahí corre solo cada lunes. Mientras no exista `data/positions.csv`, la app estima la posición de cada jugador a partir de sus estadísticas.
+
+## CSV propio (ligas sin FotMob)
+En la barra lateral, **Fuente de datos → CSV propio**. Sube uno o varios CSV con una fila por jugador
+(p. ej. export de Wyscout). Columnas mínimas: `Player` y `Position`; recomendadas: `Team`, `League`, `Age`.
+Las métricas pueden venir en percentiles 0–1 o en bruto (se pasan a percentil por posición).
+Mismas pestañas: Informe, Ficha, Rol y cuadrante, Tabla. Todo se compara en percentiles (no hay minutos ni p90);
+"Score" = media de percentiles por pilar, ponderada por posición. Código en `wy.py` y `csvmode.py`.

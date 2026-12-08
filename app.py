@@ -15,10 +15,14 @@ import charts as C
 import data as D
 import ficha as F
 import style as S
+import wy
+import csvmode
 
 # Streamlit Cloud a veces conserva en memoria módulos antiguos tras subir archivos: recargarlos siempre
 D = importlib.reload(D)
 C, F, S = importlib.reload(C), importlib.reload(F), importlib.reload(S)
+wy = importlib.reload(wy)
+csvmode = importlib.reload(csvmode)
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
@@ -84,6 +88,12 @@ def club_colors(img, default=("#0B3D91", "#D0202E")):
 
 
 # ---------------------------------------------------------------------------
+SOURCE = st.sidebar.radio("Fuente de datos", ["FotMob", "CSV propio"], horizontal=True,
+                          help="CSV propio: un export (p. ej. de Wyscout) para ligas que no están en FotMob.")
+if SOURCE == "CSV propio":
+    csvmode.run(crest)
+    st.stop()
+
 REQUIRED = ["team_poss", "pos_breakdown", "age", "formation", "pos_share"]
 if st.sidebar.button("↻ Recargar datos", help="Vuelve a leer los CSV de GitHub"):
     st.cache_data.clear()
