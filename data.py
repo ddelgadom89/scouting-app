@@ -21,12 +21,14 @@ LEAGUES = {
     "Slovakia 1. liga": dict(files=[f"{SK}/fotmob_attack_latest.csv", f"{SK}/fotmob_defence_latest.csv"],
                              gk=f"{SK}/fotmob_gk_latest.csv",
                              positions=f"{RAW}/fotmob-slovakia/main/data/positions.csv", fid=176, big5=False,
-                             lineups=f"{RAW}/fotmob-slovakia/main/data", lkey="slovakia"),
+                             lineups=f"{RAW}/fotmob-slovakia/main/data", lkey="slovakia",
+                             teams=f"{SK}/fotmob_teams_latest.csv"),
 }
 for name, slug, fid in [("Premier League", "premier_league", 47), ("LaLiga", "laliga", 87),
                         ("Serie A", "serie_a", 55), ("Bundesliga", "bundesliga", 54), ("Ligue 1", "ligue_1", 53)]:
     LEAGUES[name] = dict(files=[f"{T5}/{slug}_players_latest.csv"], gk=f"{T5}/{slug}_gk_latest.csv",
-                         positions=f"{T5}/positions.csv", fid=fid, big5=True, lineups=T5, lkey=slug)
+                         positions=f"{T5}/positions.csv", fid=fid, big5=True, lineups=T5, lkey=slug,
+                         teams=f"{T5}/{slug}_teams_latest.csv")
 LG = f"{RAW}/fotmob-ligas/main/data"
 for name, slug, fid in [("Serie B", "serie_b", 86), ("LaLiga 2", "laliga2", 140), ("Liga Portugal", "primeira_liga", 61),
                         ("Eliteserien", "eliteserien", 59), ("Allsvenskan", "allsvenskan", 67),
