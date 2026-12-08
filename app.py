@@ -188,11 +188,22 @@ with tab1:
     with st.spinner("Dibujando informe…"):
         png = C.report(p, an, pdf, sims, nk, sim_name, pool, minmin, c1, c2, headline, handle, crest, wp,
                        padj=padj_on)
+    st.download_button("⬇ Descargar informe (PNG)", png, f"{p['player'].replace(' ', '_')}_report.png", "image/png",
+                       type="primary")
     st.image(png, width="stretch")
-    st.download_button("Descargar PNG", png, f"{p['player'].replace(' ', '_')}_report.png", "image/png")
 
 # --- Ficha ------------------------------------------------------------------
 with tabF:
+    ranks = S.factor_ranks(p["team"], styles.get(league), D.team_context(league))
+    flags, notes = S.context(pool, p["team"], ranks, padj_on)
+    ps_all = F.pillar_scores(an, uid)
+    sty = styles.get(league)
+    scol = S.match_team(p["team"], sty.columns) if sty is not None else None
+    with st.spinner("Preparando ficha en PNG…"):
+        fpng = C.ficha_png(p, an, pool, league, minmin, ps_all, flags, notes, share_keys, share_pct, sims, padj_on,
+                           handle, crest, sty if scol else None, S.tags(sty, scol) if scol else None, scol)
+    tabF.download_button("⬇ Descargar ficha (PNG)", fpng, f"{p['player'].replace(' ', '_')}_ficha.png", "image/png",
+                         type="primary")
     zr = an["zr"]
     rank = int((zr > zr[uid]).sum()) + 1
     zpct = zr.rank(pct=True)[uid] * 100
@@ -204,8 +215,6 @@ with tabF:
     k2.markdown(F.stats_card(p, zr[uid], rank, len(zr), pool), unsafe_allow_html=True)
     k3.markdown(F.value_card(p), unsafe_allow_html=True)
     st.write("")
-    ranks = S.factor_ranks(p["team"], styles.get(league), D.team_context(league))
-    flags, notes = S.context(pool, p["team"], ranks, padj_on)
     left, right = st.columns([2, 1])
     with left:
         ps = F.pillar_scores(an, uid)

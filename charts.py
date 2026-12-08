@@ -732,3 +732,308 @@ VENN_PRESETS = {
     "CAM": ["xa", "drib", "shots"], "W": ["xg", "drib", "chances"], "ST": ["goals", "box", "chances"],
     "GK": ["savepct", "claims", "gkpass"],
 }
+
+
+# ============================================================================
+# 6. Ficha completa como PNG (estilo tarjetas, como la pestaña «Ficha»)
+# ============================================================================
+FX_NAVY, FX_GREEN, FX_YELLOW, FX_ORANGE = "#22364D", "#2DB57A", "#E9C84A", "#F08A5D"
+FX_INK, FX_MUTED, FX_BG, FX_LINE, FX_TRACK = "#1F2A37", "#7A8594", "#F4F6F9", "#E6E9EE", "#E9ECF0"
+
+
+def _fx_col(v):
+    return FX_GREEN if v >= 66 else FX_YELLOW if v >= 40 else FX_ORANGE
+
+
+def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_pct, sims, padj, handle, crest,
+              style_df=None, style_tags=None, style_col=None):
+    import textwrap
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    uid = p.name
+    zr = an["zr"]
+    rank = int((zr > zr[uid]).sum()) + 1
+    zpct = zr.rank(pct=True)[uid] * 100
+    groups = [(n, [k for k in ks if k in an["keys"]]) for n, ks in D.pillars_for(pool).items()]
+    groups = [(n, ks) for n, ks in groups if ks and n in an["pillars"]]
+    n_rows = sum(1 + len(ks) for _, ks in groups)
+    wrapped = [textwrap.wrap(n, 125) for n in notes]
+    n_note_lines = sum(len(w) for w in wrapped) or 1
+    style_rows = []
+    if style_df is not None and style_col is not None:
+        n_t = int(max(style_df.shape[1], style_df.max().max()))
+        style_rows = [(m, int(style_df.loc[m, style_col]), n_t) for m in style_df.index
+                      if pd.notna(style_df.loc[m, style_col])]
+
+    W = 11.0
+    PERF_H = 0.8 + sum(0.47 + 0.27 * len(ks) for _, ks in groups) + 0.3
+    h = {"head": 1.55, "cards": 2.75, "perf": max(PERF_H, 4.6),
+         "share": (0.95 + 0.33 * len(share_keys)) if share_keys else 0,
+         "ctx": 0.8 + 0.24 * n_note_lines,
+         "style": (1.1 + 0.25 * int(np.ceil(len(style_rows) / 2))) if style_rows else 0,
+         "sims": (0.8 + 0.42 * len(sims)) if len(sims) else 0}
+    gap = 0.22
+    H = 0.35 + sum(v + gap for v in h.values() if v) + 0.45
+    fig = plt.figure(figsize=(W, H), facecolor=FX_BG)
+    Y = lambda y: 1 - y / H  # noqa: E731
+    X = lambda x: x / W  # noqa: E731
+    L, R = 0.35, W - 0.35
+
+    def card(x0, y0, x1, y1, fc="white", ec=FX_LINE):
+        fig.add_artist(FancyBboxPatch((X(x0), Y(y1)), X(x1 - x0), (y1 - y0) / H,
+                                      boxstyle="round,pad=0,rounding_size=0.008", fc=fc, ec=ec, lw=1))
+
+    def title(x, y, t):
+        fig.text(X(x), Y(y), t, fontsize=10, fontweight="bold", color=FX_INK)
+
+    def bar(x0, x1, y, v, color, hgt=0.12):
+        fig.add_artist(FancyBboxPatch((X(x0), Y(y) - hgt / H / 2), X(x1 - x0), hgt / H,
+                                      boxstyle="round,pad=0,rounding_size=0.004", fc=FX_TRACK, ec="none"))
+        if v > 0:
+            fig.add_artist(FancyBboxPatch((X(x0), Y(y) - hgt / H / 2), X((x1 - x0) * min(v, 100) / 100), hgt / H,
+                                          boxstyle="round,pad=0,rounding_size=0.004", fc=color, ec="none"))
+
+    y = 0.35
+    # --- cabecera
+    card(L, y, R, y + h["head"], fc=FX_NAVY, ec=FX_NAVY)
+    cx, cy = L + 0.85, y + h["head"] / 2
+    ax = fig.add_axes([X(cx - 0.5), Y(cy + 0.5), X(1.0), 1.0 / H])
+    ax.set_zorder(10)
+    ax.set_xlim(-1, 1)
+    ax.set_ylim(-1, 1)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.add_patch(Circle((0, 0), 1, color="white"))
+    img = crest(p["team_id"])
+    if img is not None:
+        ax.imshow(img, extent=(-0.68, 0.68, -0.68, 0.68), zorder=3)
+    fig.text(X(L + 1.6), Y(y + 0.55), p["player"].upper(), fontsize=21, fontweight="bold", color="white")
+    fig.text(X(L + 1.6), Y(y + 0.92), p["team"], fontsize=13, fontweight="bold", color="white")
+    tw = len(p["team"]) * 0.105 + 0.25
+    role = D.ROLE_LABEL[p["role"]]
+    fig.text(X(L + 1.6 + tw), Y(y + 0.92), role, fontsize=9.5, fontweight="bold", color="white",
+             bbox=dict(boxstyle="round,pad=0.35,rounding_size=0.8", fc=FX_NAVY, ec="white", lw=1.2))
+    sub = []
+    if pd.notna(p.get("age")):
+        sub.append(f"{int(p['age'])} years")
+    if pd.notna(p.get("height")):
+        sub.append(f"{int(float(p['height']))} cm")
+    if isinstance(p.get("country"), str):
+        sub.append(p["country"])
+    sub.append(f"{p['league']} {p['season']}")
+    fig.text(X(L + 1.6), Y(y + 1.25), "  |  ".join(sub), fontsize=10, color="#D5DCE5")
+    y += h["head"] + gap
+
+    # --- tres tarjetas
+    c1x, c2x, c3x = L, L + 2.75, L + 5.85
+    card(c1x, y, c2x - 0.18, y + h["cards"])
+    card(c2x, y, c3x - 0.18, y + h["cards"])
+    card(c3x, y, R, y + h["cards"])
+    title(c1x + 0.25, y + 0.35, "OVERALL SCORE")
+    ax = fig.add_axes([X(c1x + 0.6), Y(y + 2.15), X(1.4), 1.4 / H])
+    ax.set_zorder(10)
+    ax.set_xlim(-1.2, 1.2)
+    ax.set_ylim(-1.2, 1.2)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.add_patch(Wedge((0, 0), 1, 0, 360, width=0.28, color="#EDF0F3"))
+    ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * zpct, 90, width=0.28, color=_fx_col(zpct)))
+    ax.text(0, 0.08, f"{zpct:.0f}", ha="center", va="center", fontsize=24, fontweight="bold", color=FX_INK)
+    ax.text(0, -0.35, "/100", ha="center", va="center", fontsize=8.5, color=FX_MUTED)
+    fig.text(X((c1x + c2x - 0.18) / 2), Y(y + 2.45), f"Z-Rating {zr[uid]:.1f} · better than {zpct:.0f}%",
+             fontsize=8, color=FX_MUTED, ha="center")
+    title(c2x + 0.25, y + 0.35, "BASIC STATS")
+    rows = [("MINUTES", f"{p['minutes']:,}"), ("GAMES", f"{p['matches']}")]
+    if pool == "GK":
+        rows += [("CLEAN SHEETS", f"{int(p['cs_tot'])}")]
+        if pd.notna(p.get("savepct")):
+            rows.append(("SAVE %", f"{p['savepct']:.0f}%"))
+    else:
+        rows += [("GOALS", f"{int(p['goals_tot'])}"), ("ASSISTS", f"{int(p['assists_tot'])}")]
+        if pd.notna(p.get("xg_tot")):
+            rows.append(("XG", f"{p['xg_tot']:.1f}"))
+        if pd.notna(p.get("xa_tot")):
+            rows.append(("XA", f"{p['xa_tot']:.1f}"))
+    if pd.notna(p.get("rating")):
+        rows.append(("FOTMOB RATING", f"{p['rating']:.2f}"))
+    rows.append(("Z-RATING", f"{zr[uid]:.1f} · {rank}º/{len(zr)}"))
+    step = min(0.27, 2.1 / len(rows))
+    for i, (k, v) in enumerate(rows):
+        yy = y + 0.75 + i * step
+        fig.text(X(c2x + 0.25), Y(yy), k, fontsize=8, color=FX_MUTED)
+        fig.text(X(c3x - 0.45), Y(yy), v, fontsize=10, fontweight="bold", color=FX_INK, ha="right")
+    title(c3x + 0.25, y + 0.35, "PROFILE")
+    mv = p.get("market_value")
+    mvt = "–" if pd.isna(mv) else (f"€{float(mv) / 1e6:.1f}M" if float(mv) >= 1e6 else f"€{float(mv) / 1e3:.0f}K")
+    form, fsub = "–", "team shape"
+    if isinstance(p.get("formation"), str) and pd.notna(p.get("formation_n")):
+        nn = int(p["formation_n"])
+        form, fsub = p["formation"], f"{round(p['formation_share'] * nn)} of {nn} games"
+    share = f"{p['pos_share']:.0%}" if pd.notna(p.get("pos_share")) else "–"
+    cw = (R - c3x) / 3
+    for i, (v, lab1, lab2) in enumerate([(mvt, "MARKET VALUE", "(FOTMOB)"), (form, p["team"][:22].upper(), fsub.upper()),
+                                         (share, "MINS IN MAIN", "POSITION")]):
+        xx = c3x + cw * (i + 0.5)
+        fig.text(X(xx), Y(y + 1.15), v, fontsize=21, fontweight="bold", color=FX_INK, ha="center")
+        fig.text(X(xx), Y(y + 1.5), lab1, fontsize=7, color=FX_MUTED, ha="center")
+        fig.text(X(xx), Y(y + 1.68), lab2, fontsize=7, color=FX_MUTED, ha="center")
+    y += h["cards"] + gap
+
+    # --- performance + posiciones
+    split = L + 6.6
+    card(L, y, split - 0.18, y + h["perf"])
+    card(split, y, R, y + h["perf"])
+    title(L + 0.25, y + 0.35, "PERFORMANCE")
+    fig.text(X(L + 0.25), Y(y + 0.58), f"Score /100 = percentile vs {len(an['zr'])} {D.POOL_SHORT[pool]} in the "
+             f"{league} (min. {minmin} mins)" + ("\nDefensive actions possession-adjusted" if padj and pool != "GK" else ""),
+             fontsize=7.5, color=FX_MUTED, va="top", linespacing=1.5)
+    yy = y + 0.8
+    bx0, bx1 = L + 2.9, split - 0.75
+    for name, ks in groups:
+        yy += 0.32
+        v = ps[name]
+        fig.text(X(L + 0.25), Y(yy), name, fontsize=11, fontweight="bold", color=FX_INK, va="center")
+        bar(bx0, bx1, yy, v, _fx_col(v), 0.14)
+        fig.text(X(split - 0.4), Y(yy), f"{v:.0f}", fontsize=11, fontweight="bold", color=FX_INK, va="center",
+                 ha="right")
+        for k in ks:
+            yy += 0.27
+            v = an["pct"].loc[uid, k]
+            v = 0 if pd.isna(v) else v
+            fl = flags.get(k)
+            arrow = ""
+            if fl:
+                net = sum(d for d, _ in fl)
+                arrow = " ↑" if net > 0 else " ↓" if net < 0 else ""
+            lab = D.LABEL[k] + (" (adj.)" if padj and k in D.PADJ_KEYS else "")
+            fig.text(X(L + 0.45), Y(yy), lab, fontsize=8.8, color=FX_INK, va="center")
+            if arrow:
+                fig.text(X(L + 0.45 + len(lab) * 0.068), Y(yy), arrow, fontsize=9, fontweight="bold", va="center",
+                         color="#E07B39" if "↑" in arrow else "#3B82C4")
+            fig.text(X(bx0 - 0.12), Y(yy), fmt_val(k, p[k]), fontsize=7.8, color=FX_MUTED, va="center", ha="right")
+            bar(bx0, bx1, yy, v, _fx_col(v), 0.09)
+            fig.text(X(split - 0.4), Y(yy), f"{v:.0f}", fontsize=9, fontweight="bold", color=FX_INK, va="center",
+                     ha="right")
+        yy += 0.15
+    # mapa de posiciones
+    title(split + 0.25, y + 0.35, "POSITIONS")
+    pw = R - split - 0.7
+    ph = min(h["perf"] - 1.3, pw * 1.32)
+    ax = fig.add_axes([X(split + 0.35), Y(y + 0.6 + ph), X(pw), ph / H])
+    ax.set_zorder(10)
+    PW, PH = 250, 330
+    ax.set_xlim(0, PW)
+    ax.set_ylim(PH, 0)
+    ax.axis("off")
+    ax.add_patch(Rectangle((0, 0), PW, PH, color="#2B3F57"))
+    for i in range(0, 10, 2):
+        ax.add_patch(Rectangle((0, i * PH / 10), PW, PH / 10, color="#304660"))
+    lc = dict(fill=False, ec="#5C7290", lw=1)
+    ax.add_patch(Rectangle((2, 2), PW - 4, PH - 4, **lc))
+    ax.plot([2, PW - 2], [PH / 2, PH / 2], color="#5C7290", lw=1)
+    ax.add_patch(Circle((PW / 2, PH / 2), 28, **lc))
+    for yb in (2, PH - 48):
+        ax.add_patch(Rectangle((PW / 2 - 55, yb), 110, 46, **lc))
+    import ficha as Fx
+    br = {}
+    if isinstance(p.get("pos_breakdown"), str) and p["pos_breakdown"]:
+        for part in p["pos_breakdown"].split(";"):
+            try:
+                c_, s_ = part.split(":")
+                br[int(c_)] = br.get(int(c_), 0) + float(s_)
+            except ValueError:
+                pass
+    elif pd.notna(p.get("position")):
+        br[int(p["position"])] = 1.0
+    for c_ in Fx.GRID:
+        if c_ not in br:
+            ax.add_patch(Circle(Fx._xy(c_, PW, PH), 8, color="#1B2A3B", alpha=0.75))
+    main = max(br, key=br.get) if br else None
+    for c_, s_ in sorted(br.items(), key=lambda kv: kv[1]):
+        xx, yy2 = Fx._xy(c_, PW, PH)
+        a_ = 0.35 + 0.65 * min(1, s_ / max(br.values()))
+        ax.add_patch(Circle((xx, yy2), 9 + 7 * s_, color=FX_GREEN, alpha=a_, zorder=3))
+        if c_ == main:
+            ax.add_patch(Circle((xx, yy2), 9 + 7 * s_, fill=False, ec="#F2C94C", lw=2.2, zorder=4))
+        ax.text(xx, yy2, f"{s_:.0%}", ha="center", va="center", fontsize=7.5, fontweight="bold", color="white", zorder=5)
+    src = {"lineups": "From starting line-ups: % of minutes per position.", "squad": "Squad position.",
+           "est": "Estimated position.", "gk": "Goalkeeper."}.get(p.get("pos_src"), "")
+    fig.text(X(split + 0.25), Y(y + 0.85 + ph), src, fontsize=7, color=FX_MUTED)
+    fig.text(X(split + 0.25), Y(y + 1.05 + ph), "Attacking upwards · yellow ring = main position", fontsize=7,
+             color=FX_MUTED)
+    y += h["perf"] + gap
+
+    # --- cuota en el equipo
+    if share_keys:
+        card(L, y, R, y + h["share"])
+        title(L + 0.25, y + 0.35, "SHARE OF TEAM OUTPUT")
+        fig.text(X(L + 0.25), Y(y + 0.58), "% of his team's per-match output he produces per 90 · score /100 = "
+                 "percentile vs same group", fontsize=7.5, color=FX_MUTED)
+        yy = y + 0.6
+        for k in share_keys:
+            yy += 0.33
+            v = share_pct.loc[uid, k]
+            v = 0 if pd.isna(v) else v
+            fig.text(X(L + 0.25), Y(yy), D.LABEL[k].replace(" share", ""), fontsize=10, color=FX_INK, va="center")
+            fig.text(X(L + 3.2), Y(yy), "–" if pd.isna(p[k]) else f"{p[k]:.0f}%", fontsize=9, color=FX_MUTED,
+                     va="center", ha="right")
+            bar(L + 3.4, R - 0.85, yy, v, _fx_col(v), 0.12)
+            fig.text(X(R - 0.3), Y(yy), f"{v:.0f}", fontsize=10, fontweight="bold", color=FX_INK, va="center",
+                     ha="right")
+        y += h["share"] + gap
+
+    # --- contexto
+    card(L, y, R, y + h["ctx"])
+    title(L + 0.25, y + 0.35, "CONTEXT · HOW HIS TEAM SHAPES THE NUMBERS")
+    yy = y + 0.45
+    if not wrapped:
+        yy += 0.24
+        fig.text(X(L + 0.25), Y(yy), "No strong style effects detected for his team.", fontsize=9, color=FX_INK)
+    for lines in wrapped:
+        for j, ln in enumerate(lines):
+            yy += 0.24
+            fig.text(X(L + 0.25), Y(yy), ("•  " if j == 0 else "    ") + ln, fontsize=9, color=FX_INK)
+    y += h["ctx"] + gap
+
+    # --- estilo del equipo (CSV)
+    if style_rows:
+        card(L, y, R, y + h["style"])
+        title(L + 0.25, y + 0.35, f"TEAM STYLE · {style_col.upper()}")
+        xx = L + 0.25
+        for t in (style_tags or []):
+            fig.text(X(xx), Y(y + 0.68), t, fontsize=8.5, fontweight="bold", color="#1C7A52",
+                     bbox=dict(boxstyle="round,pad=0.35,rounding_size=0.8", fc="#E8F6EF", ec="none"))
+            xx += len(t) * 0.075 + 0.45
+        half = int(np.ceil(len(style_rows) / 2))
+        colw = (R - L - 0.5) / 2
+        for i, (m, r_, n_t) in enumerate(style_rows):
+            col_, row_ = divmod(i, half)
+            x0 = L + 0.25 + col_ * (colw + 0.1)
+            yy = y + 1.05 + row_ * 0.25
+            sc = (n_t - r_ + 1) / n_t * 100
+            colr = FX_GREEN if r_ <= n_t / 3 else FX_YELLOW if r_ <= 2 * n_t / 3 else FX_ORANGE
+            fig.text(X(x0), Y(yy), m[:30], fontsize=8, color=FX_INK, va="center")
+            bar(x0 + 2.35, x0 + colw - 0.7, yy, sc, colr, 0.08)
+            fig.text(X(x0 + colw - 0.15), Y(yy), f"{r_}º/{n_t}", fontsize=8, fontweight="bold", color=FX_INK,
+                     va="center", ha="right")
+        y += h["style"] + gap
+
+    # --- similares
+    if len(sims):
+        card(L, y, R, y + h["sims"])
+        title(L + 0.25, y + 0.35, "SIMILAR PROFILES")
+        yy = y + 0.45
+        for _, r_ in sims.iterrows():
+            yy += 0.42
+            _img(fig, crest(r_["team_id"]), X(L + 0.42), Y(yy), 0.3, 0.3, W, H)
+            age = "" if pd.isna(r_.get("age")) else f" · {int(r_['age'])}"
+            fig.text(X(L + 0.7), Y(yy - 0.06), r_["player"], fontsize=10, fontweight="bold", color=FX_INK)
+            fig.text(X(L + 0.7), Y(yy + 0.12), f"{r_['team']}, {r_['league']}{age}", fontsize=7.8, color=FX_MUTED)
+            bar(R - 3.0, R - 0.75, yy, r_["sim"], FX_NAVY, 0.1)
+            fig.text(X(R - 0.3), Y(yy), f"{r_['sim']:.0f}", fontsize=10, fontweight="bold", color=FX_INK,
+                     va="center", ha="right")
+        y += h["sims"] + gap
+
+    fig.text(X(L), Y(H - 0.2), f"Data: FotMob, {p['updated']}. Per 90 unless stated. ↑ boosted / ↓ understated by "
+             f"team style. Made with Python & matplotlib.", fontsize=7, color=FX_MUTED)
+    fig.text(X(R), Y(H - 0.2), handle, fontsize=9, fontweight="bold", color=FX_INK, ha="right")
+    return _png(fig, FX_BG)
