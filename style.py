@@ -217,7 +217,9 @@ def context(pool, team, ranks, padj=False):
                 label = f"{n - r + 1}º of {n} in fewest chances conceded, {src}"
             sent = text.format(team=team, r=label)
             if padj and factor == "possession":
-                sent = sent.split(":")[0] + ": passing volume is inflated (defensive actions are already possession-adjusted)."
+                tail = ("passing volume is inflated" if side == "top"
+                        else "his passing volume is lower than it would be in a side with more of the ball")
+                sent = sent.split(":")[0] + f": {tail} (defensive actions are already possession-adjusted)."
             notes.append(sent)
             for k, d in eff:
                 flags.setdefault(k, []).append((d, sent))
