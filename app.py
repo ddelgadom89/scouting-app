@@ -17,12 +17,14 @@ import ficha as F
 import style as S
 import wy
 import csvmode
+import teams as T
 
 # Streamlit Cloud a veces conserva en memoria módulos antiguos tras subir archivos: recargarlos siempre
 D = importlib.reload(D)
 C, F, S = importlib.reload(C), importlib.reload(F), importlib.reload(S)
 wy = importlib.reload(wy)
 csvmode = importlib.reload(csvmode)
+T = importlib.reload(T)
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
@@ -104,7 +106,7 @@ df_raw = load(_DATA_VERSION)
 if any(c not in df_raw.columns for c in REQUIRED):  # caché de una versión antigua: se limpia sola
     st.cache_data.clear()
     df_raw = load(_DATA_VERSION)
-leagues = [lg for lg in D.MY_LEAGUES if lg in set(df_raw["league"])]
+leagues = [lg for lg in D.MY_LEAGUES + D.BIG5 if lg in set(df_raw["league"])]
 pools = ["CAM", "W", "ST", "DM", "FB", "CB", "GK"]
 
 with st.sidebar:
@@ -173,7 +175,7 @@ if est > 0.5:
     st.info(f"Las posiciones de {league} están estimadas a partir de las estadísticas hasta que el repo "
             f"tenga `data/positions.csv` (workflow «FotMob posiciones»).")
 
-tab1, tabF, tab2, tab3 = st.tabs(["Informe", "Ficha", "Rol y cuadrante", "Tabla"])
+tab1, tabF, tab2, tab3, tabT = st.tabs(["Informe", "Ficha", "Rol y cuadrante", "Tabla", "Equipos"])
 
 # --- Informe ----------------------------------------------------------------
 with tab1:
@@ -357,3 +359,90 @@ with tab3:
             st.dataframe(sty.style.background_gradient(cmap="RdYlGn_r", vmin=1, vmax=n).format("{:.0f}"),
                          width="stretch", height=min(40 + 35 * len(sty), 700))
             st.caption("Ranking en la liga (1 = primero en esa métrica).")
+
+
+# --- Equipos ----------------------------------------------------------------
+with tabT:
+    sty_csv = styles.get(league)
+    sty = sty_csv if sty_csv is not None else T.fotmob_style(league)
+    if sty is None:
+        st.info("Sube en la barra lateral el CSV de estilo de esta liga para ver los equipos.")
+        st.stop()
+    source = "your CSV" if sty_csv is not None else "FotMob team stats"
+    if sty_csv is None:
+        st.caption("Sin CSV de estilo para esta liga: uso un estilo aproximado con las estadísticas de equipo de FotMob. "
+                   "Sube el CSV en la barra lateral para afinarlo.")
+    lg_df = df[df["league"] == league]
+    ids = lg_df.groupby("team")["team_id"].first()
+    team_col = st.selectbox("Equipo", sorted(sty.columns), key="team_pick")
+    fm_team = S.match_team(team_col, ids.index)
+    tid = ids.get(fm_team) if fm_team else None
+    logo = f"https://images.fotmob.com/image_resources/logo/teamlogo/{int(tid)}.png" if tid is not None else ""
+    st.markdown(F.CSS + T.header(team_col, league, logo, S.tags(sty, team_col), source), unsafe_allow_html=True)
+    st.write("")
+    vals, ranks = T.team_table(league)
+    fm_metrics_team = S.match_team(team_col, vals.index) if vals is not None else None
+    c1, c2 = st.columns([1.15, 1])
+    with c1:
+        note = None if sty_csv is not None else ("Approximate style ranks from FotMob team stats "
+                                                 "(1º = highest in the league; for goals conceded and xG against, 1º = fewest).")
+        st.markdown(S.card(sty, team_col, note), unsafe_allow_html=True)
+    with c2:
+        st.markdown(T.strengths_card(sty, team_col), unsafe_allow_html=True)
+        st.write("")
+        mc = T.metrics_card(vals, ranks, fm_metrics_team) if fm_metrics_team else None
+        if mc:
+            st.markdown(mc, unsafe_allow_html=True)
+
+    st.subheader(f"Jugadores que encajan · {D.POOL_LABEL[pool]}")
+    a1, a2, a3 = st.columns([1.2, 1.2, 1])
+    with a1:
+        mode = st.radio("Criterio", ["Su estilo", "Estilo + carencias"], horizontal=True,
+                        help="Carencias: suma lo que le falta al equipo (gol, creación o defensa) cuando está en la mitad baja de la liga.")
+    with a2:
+        scope = st.radio("Buscar en", ["Todas las ligas", "Otras ligas", "Su liga"], horizontal=True)
+    with a3:
+        w_fit = st.slider("Peso del encaje", 0, 100, 60, step=10,
+                          help="El resto es nivel: Z-Rating ajustado a la fuerza de la liga del equipo.") / 100
+    b1, b2 = st.columns(2)
+    with b1:
+        maxv = st.number_input("Valor de mercado máximo (M€, 0 = sin límite)", 0.0, 300.0, 0.0, step=0.5)
+    with b2:
+        nshow = st.slider("Jugadores a mostrar", 10, 50, 20, step=5)
+    active = T.team_needs(sty, team_col, pool, needs=mode != "Su estilo")
+    st.markdown(T.needs_card(active, pool, team_col), unsafe_allow_html=True)
+    st.write("")
+    all_lg = sorted(df["league"].unique())
+    lgs = [league] if scope == "Su liga" else [l for l in all_lg if l != league] if scope == "Otras ligas" else all_lg
+    res = T.candidates(df, pool, minmin, league, active, w_fit, exclude_team=fm_team, leagues=lgs)
+    if res.empty:
+        st.warning("No hay jugadores con esos filtros.")
+    else:
+        res = by_age(res)
+        if maxv > 0:
+            res = res[res["market_value"].fillna(0) <= maxv * 1e6]
+        res = res.head(nshow)
+        dims = [n for n, *_ in active if n in res]
+        tbl = res[["player", "team", "league", "age", "market_value", "minutes", "Score", "Encaje", "Nivel", "Z-Rating"] + dims].copy()
+        tbl = tbl.rename(columns={n: T.DIM_ES.get(n, n) for n in dims})
+        tbl["age"] = tbl["age"].round(0)
+        for c in ["Score", "Encaje", "Nivel", "Z-Rating"] + [T.DIM_ES.get(n, n) for n in dims]:
+            tbl[c] = tbl[c].round(0 if c != "Z-Rating" else 1)
+        cfg = {"player": "Jugador", "team": "Equipo", "league": "Liga", "minutes": "Min",
+               "age": st.column_config.NumberColumn("Edad", format="%d"),
+               "market_value": st.column_config.NumberColumn("Valor (€)", format="compact"),
+               "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d",
+                                                        help="Peso del encaje × Encaje + resto × Nivel"),
+               "Encaje": st.column_config.NumberColumn("Encaje", format="%d",
+                                                       help="Media ponderada de sus percentiles en lo que pide el estilo del equipo"),
+               "Nivel": st.column_config.NumberColumn("Nivel", format="%d",
+                                                      help=f"Z-Rating ajustado a la fuerza de la liga ({league}), en escala 0–100"),
+               "Z-Rating": st.column_config.NumberColumn("Z-Rating (su liga)", format="%.1f")}
+        cfg.update({T.DIM_ES.get(n, n): st.column_config.NumberColumn(T.DIM_ES.get(n, n), format="P%d",
+                    help="Percentil en su liga y posición") for n in dims})
+        st.dataframe(tbl, column_config=cfg, hide_index=True, width="stretch", height=min(60 + 35 * len(tbl), 760))
+        st.download_button("Descargar CSV", tbl.to_csv(index=False).encode(),
+                           f"encaje_{team_col}_{pool}.csv".replace(" ", "_"), "text/csv")
+        st.caption("Encaje = percentiles del jugador (dentro de su liga y posición) en las métricas que pide cada rasgo, "
+                   "ponderados por lo marcado que es ese rasgo en el equipo. Nivel = Z-Rating corregido por la fuerza "
+                   "de la liga, para que un 65 en una liga menor no valga lo mismo que en la Premier.")

@@ -11,11 +11,11 @@ GREEN, YELLOW, ORANGE, INK, MUTED = "#2DB57A", "#E9C84A", "#F08A5D", "#1F2A37", 
 
 # grupos para ordenar las métricas en la ficha (lo que no encaje va a "Other")
 GROUPS = [
-    ("Control", ["possession", "field tilt", "xt difference"]),
-    ("Build-up", ["vertical tendency", "xg per 1 xt"]),
-    ("Attack", ["goals", "open play xg", "xg within", "xpts"]),
+    ("Control", ["possession", "field tilt", "xt difference", "box touches"]),
+    ("Build-up", ["vertical tendency", "xg per 1 xt", "long-ball share"]),
+    ("Attack", ["goals", "open play xg", "xg within", "xpts", "xg", "crosses", "set-piece"]),
     ("Defence", ["conceded", "xga", "against", "opponent"]),
-    ("Pressing", ["ppda", "high recoveries"]),
+    ("Pressing", ["ppda", "high recoveries", "possession won"]),
 ]
 CHECK_ORDER = ["Defence", "Pressing", "Control", "Build-up", "Attack"]  # "Goals Conceded" -> Defence
 
@@ -30,12 +30,18 @@ TAGS = [
     ("high recoveries", "top", "Wins the ball high"),
     ("xg within 5s of crosses", "top", "Crossing threat"),
     ("xg within 15s of set pieces", "top", "Set-piece threat"),
+    ("long-ball share", "top", "Direct / vertical"),
+    ("long-ball share", "bottom", "Patient build-up"),
+    ("possession won high", "top", "Wins the ball high"),
+    ("crosses", "top", "Crossing threat"),
+    ("set-piece goals", "top", "Set-piece threat"),
 ]
 
 
 def norm(s):
     s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
-    s = re.sub(r"\b(fc|cf|sc|ks|fk|sk|ac|club|de|the)\b", " ", s)
+    s = s.replace("&", " ")
+    s = re.sub(r"\b(fc|cf|sc|ks|fk|sk|ac|afc|club|de|the|and)\b", " ", s)
     s = s.replace("warszawa", "warsaw")
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
@@ -87,7 +93,7 @@ def _group(metric):
     return "Other"
 
 
-def card(style, team):
+def card(style, team, note=None):
     col = match_team(team, style.columns)
     if col is None:
         return None
@@ -115,8 +121,7 @@ def card(style, team):
                  f'<div style="width:52px; text-align:right; font-size:13px; font-weight:800; color:{INK}">'
                  f'{int(r)}º<span style="color:{MUTED}; font-weight:400">/{n}</span></div></div>')
     return (f'<div class="fx-card"><div class="fx-title">TEAM STYLE · {html.escape(col).upper()}</div>'
-            f'<div>{chips}</div>{rows}<div class="fx-note">League rank in each metric from your CSV '
-            f'(1º = best in the league). Tags assume 1º = highest value / most intense.</div></div>')
+            f'<div>{chips}</div>{rows}<div class="fx-note">{note or "League rank in each metric from your CSV (1º = best in the league). Tags assume 1º = highest value / most intense."}</div></div>')
 
 
 # ============================================================================

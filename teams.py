@@ -1,0 +1,264 @@
+"""Pestaña «Equipos»: estilo de un equipo, sus métricas de FotMob y los jugadores que mejor encajan."""
+import html
+
+import numpy as np
+import pandas as pd
+
+import data as D
+import style as S
+
+GREEN, YELLOW, ORANGE, INK, MUTED = "#2DB57A", "#E9C84A", "#F08A5D", "#1F2A37", "#7A8594"
+
+# ---------------------------------------------------------------------------
+# Métricas de equipo de FotMob: (etiqueta, columna, tipo, mayor = mejor, grupo)
+# tipo: pm = ya viene por partido · tot = total de la temporada, se pasa a por partido · keep = total tal cual
+TEAM_METRICS = [
+    ("Possession %", "possession_percentage", "pm", True, "Control"),
+    ("Accurate passes", "accurate_pass", "pm", True, "Control"),
+    ("Accurate long balls", "accurate_long_balls", "pm", True, "Control"),
+    ("Touches in opp. box", "touches_in_opp_box", "tot", True, "Attack"),
+    ("xG", "expected_goals", "tot", True, "Attack"),
+    ("Goals", "goals_match", "pm", True, "Attack"),
+    ("Big chances", "big_chance", "tot", True, "Attack"),
+    ("Shots on target", "ontarget_scoring_att", "pm", True, "Attack"),
+    ("Accurate crosses", "accurate_cross", "pm", True, "Attack"),
+    ("Set-piece goals (season)", "set_piece_goals", "keep", True, "Attack"),
+    ("Possession won, final third", "poss_won_att_3rd", "pm", True, "Pressing"),
+    ("Tackles", "total_tackle", "pm", True, "Defence"),
+    ("Interceptions", "interception", "pm", True, "Defence"),
+    ("xG against", "expected_goals_conceded", "tot", False, "Defence"),
+    ("Goals conceded", "goals_conceded_match", "pm", False, "Defence"),
+    ("Clean sheets (season)", "clean_sheet", "keep", True, "Defence"),
+]
+
+
+def team_table(league):
+    """Métricas por partido de todos los equipos de la liga (FotMob) -> (valores, rankings 1 = mejor)."""
+    t = D._read(D.LEAGUES.get(league, {}).get("teams"))
+    if t is None or t.empty:
+        return None, None
+    t = t.drop_duplicates("team_id").set_index("team")
+    m = t["matches"].replace(0, np.nan) if "matches" in t else 1
+    vals, ranks = {}, {}
+    for lab, col, kind, hib, _ in TEAM_METRICS:
+        if col not in t or t[col].notna().sum() < 3:
+            continue
+        v = pd.to_numeric(t[col], errors="coerce")
+        v = v / m if kind == "tot" else v
+        vals[lab] = v
+        ranks[lab] = v.rank(ascending=not hib, method="min")
+    return pd.DataFrame(vals), pd.DataFrame(ranks)
+
+
+def fotmob_style(league):
+    """Si no hay CSV de estilo: rankings aproximados con los datos de equipo de FotMob (métricas × equipos)."""
+    t = D._read(D.LEAGUES.get(league, {}).get("teams"))
+    if t is None or t.empty:
+        return None
+    t = t.drop_duplicates("team_id").set_index("team")
+    m = t["matches"].replace(0, np.nan) if "matches" in t else 1
+    g = lambda c: pd.to_numeric(t[c], errors="coerce") if c in t else None  # noqa: E731
+    rows = {
+        "Possession": (g("possession_percentage"), True),
+        "Box touches": (g("touches_in_opp_box") / m if g("touches_in_opp_box") is not None else None, True),
+        "Long-ball share": (g("accurate_long_balls") / g("accurate_pass")
+                            if g("accurate_long_balls") is not None and g("accurate_pass") is not None else None, True),
+        "Possession won high": (g("poss_won_att_3rd"), True),
+        "Crosses": (g("accurate_cross"), True),
+        "Set-piece goals": (g("set_piece_goals"), True),
+        "Goals": (g("goals_match"), True),
+        "xG": (g("expected_goals") / m if g("expected_goals") is not None else None, True),
+        "Goals conceded": (g("goals_conceded_match"), False),
+        "xG against": (g("expected_goals_conceded") / m if g("expected_goals_conceded") is not None else None, False),
+    }
+    out = {k: v.rank(ascending=not hib, method="min") for k, (v, hib) in rows.items()
+           if v is not None and v.notna().sum() >= 3}
+    return pd.DataFrame(out).T if out else None
+
+
+# ---------------------------------------------------------------------------
+# Encaje: rasgos de estilo (de los rankings) -> qué métricas pide al jugador de cada posición
+# rasgo: (nombre, filas del CSV que lo miden, invertir, {pool: {métrica: peso}})
+_ATT = {"W", "CAM", "ST"}
+DIMS = [
+    ("Possession", {"possession", "field tilt"}, False,
+     {**{p: {"passes": .45, "passpct": .35, "drib": .2} for p in ("CAM", "W", "FB", "DM")},
+      "CB": {"passes": .5, "passpct": .5}, "ST": {"passpct": .5, "box": .5}, "GK": {"gkpass": 1}}),
+    ("Direct play", {"vertical tendency", "long-ball share"}, False,
+     {**{p: {"long": .5, "drib": .25, "chances": .25} for p in ("CAM", "DM", "FB", "CB")},
+      "W": {"drib": .5, "chances": .25, "xa": .25}, "ST": {"box": .4, "xg": .3, "shots": .3}}),
+    ("Patient build-up", {"vertical tendency", "long-ball share"}, True,
+     {**{p: {"passpct": .6, "passes": .4} for p in ("CAM", "DM", "FB", "CB", "W")}, "GK": {"gkpass": 1}}),
+    ("High press", {"ppda", "high recoveries", "possession won high"}, False,
+     {**{p: {"poss3": .5, "recov": .25, "tackles": .25} for p in ("CAM", "W", "ST", "DM", "FB")},
+      "CB": {"inter": .4, "tackles": .3, "recov": .3}, "GK": {"sweeper": 1}}),
+    ("Deep block", {"possession"}, True,
+     {**{p: {"tackles": .3, "inter": .3, "clear": .2, "blocks": .2} for p in ("CB", "FB", "DM")},
+      "CAM": {"tackles": .4, "recov": .4, "inter": .2}, "W": {"drib": .5, "recov": .5},
+      "ST": {"xg": .5, "shots": .5}, "GK": {"savepct": .5, "saves": .5}}),
+    ("Crossing", {"xg within 5s of crosses", "crosses"}, False,
+     {"ST": {"box": .5, "xg": .5}, "W": {"chances": .5, "xa": .5}, "FB": {"chances": .5, "xa": .5},
+      "CAM": {"chances": .5, "xa": .5}, "GK": {"claims": 1}}),
+    ("Set pieces", {"xg within 15s of set pieces", "set-piece goals"}, False,
+     {"ST": {"height": 1}, "CB": {"height": 1}, "GK": {"claims": 1}}),
+]
+# carencias: rasgos donde el equipo está en la mitad baja -> lo que debería aportar el fichaje
+NEEDS = [
+    ("Goals", {"goals", "open play xg", "xg"}, True,
+     {"ST": {"xg": .4, "goals": .3, "shots": .3}, "W": {"xg": .4, "goals": .3, "shots": .3},
+      "CAM": {"xg": .4, "goals": .3, "shots": .3}}),
+    ("Chance creation", {"xt difference", "open play xg", "box touches", "field tilt"}, True,
+     {**{p: {"xa": .4, "chances": .3, "bigch": .3} for p in ("CAM", "W", "FB", "ST")},
+      "DM": {"long": .5, "chances": .5}}),
+    ("Defending", {"open play xga", "goals conceded", "xg against"}, True,
+     {**{p: {"tackles": .3, "inter": .3, "recov": .2, "clear": .2} for p in ("CB", "FB", "DM")},
+      "GK": {"gp": .5, "savepct": .5}}),
+]
+DIM_ES = {"Possession": "Posesión", "Direct play": "Juego directo", "Patient build-up": "Salida paciente",
+          "High press": "Presión alta", "Deep block": "Bloque bajo", "Crossing": "Centros",
+          "Set pieces": "Balón parado", "Goals": "Gol (carencia)", "Chance creation": "Creación (carencia)",
+          "Defending": "Defensa (carencia)"}
+
+
+def _trait(style, col, rows, invert):
+    """Intensidad del rasgo 0–1 según los rankings (1 = primero de la liga)."""
+    idx = [i for i in style.index if i.strip().lower() in rows]
+    r = pd.to_numeric(style.loc[idx, col], errors="coerce").dropna() if idx else pd.Series(dtype=float)
+    if r.empty:
+        return None
+    n = max(style.shape[1], int(style.max().max()))
+    s = float(((n - r) / (n - 1)).mean())
+    return 1 - s if invert else s
+
+
+def team_needs(style, col, pool, needs=False):
+    """Rasgos activos del equipo para esa posición: [(nombre, intensidad 0–1, peso, {métrica: peso})]."""
+    out = []
+    for name, rows, inv, wmap in DIMS + (NEEDS if needs else []):
+        if pool not in wmap:
+            continue
+        t = _trait(style, col, rows, inv)
+        if t is None:
+            continue
+        w = max(0.0, t - 0.5) * 2
+        if w > 0.05:
+            out.append((name, t, w, wmap[pool]))
+    return sorted(out, key=lambda x: -x[2])
+
+
+def candidates(df, pool, minmin, target_league, active, w_fit=0.6, exclude_team=None, leagues=None):
+    """Puntúa a los jugadores de esa posición en todas las ligas: encaje con el estilo + nivel ajustado."""
+    s_target = D.LEAGUE_STRENGTH.get(target_league, 0.7)
+    frames = []
+    for lg in leagues or sorted(df["league"].unique()):
+        pdf = D.league_pool(df, lg, pool, minmin)
+        if len(pdf) < 8:
+            continue
+        an = D.analyze(pdf, pool)
+        pct = an["pct"].copy()
+        if "height" in pdf:
+            pct["height"] = pdf["height"].rank(pct=True) * 100
+        out = pd.DataFrame(index=pdf.index)
+        tot = 0.0
+        fit = pd.Series(0.0, index=pdf.index)
+        for name, _, w, metrics in active:
+            ks = {k: v for k, v in metrics.items() if k in pct and pct[k].notna().any()}
+            if not ks:
+                continue
+            sc = sum(pct[k].fillna(50) * v for k, v in ks.items()) / sum(ks.values())
+            out[name] = sc
+            fit += w * sc
+            tot += w
+        out["Encaje"] = fit / tot if tot else 50.0
+        adj = an["zr"] + 10 * D.LEVEL_K * (D.LEAGUE_STRENGTH.get(lg, 0.6) - s_target)
+        out["Nivel"] = ((adj - 35) / 30 * 100).clip(0, 100)
+        out["Z-Rating"] = an["zr"]
+        frames.append(out)
+    if not frames:
+        return pd.DataFrame()
+    res = pd.concat(frames)
+    res["Score"] = w_fit * res["Encaje"] + (1 - w_fit) * res["Nivel"]
+    res = res.join(df[["player", "team", "league", "age", "market_value", "minutes", "team_id"]])
+    if exclude_team is not None:
+        res = res[~((res["league"] == target_league) & (res["team"] == exclude_team))]
+    return res.sort_values("Score", ascending=False)
+
+
+# ---------------------------------------------------------------------------
+# HTML
+def chips(tags):
+    return "".join(f'<span style="display:inline-block; background:#E8F6EF; color:#1C7A52; border-radius:14px; '
+                   f'padding:3px 11px; margin:0 6px 6px 0; font-size:12.5px; font-weight:700">{html.escape(t)}</span>'
+                   for t in tags)
+
+
+def header(team, league, logo_url, tags, source):
+    img = f'<img src="{logo_url}">' if logo_url else ""
+    return (f'<div class="fx-head">{img}<div><div class="fx-name">{html.escape(team)}</div>'
+            f'<div class="fx-sub">{html.escape(league)} · style from {html.escape(source)}</div>'
+            f'<div style="margin-top:10px">{chips(tags).replace("#E8F6EF", "rgba(255,255,255,.14)").replace("#1C7A52", "white")}'
+            f'</div></div></div>')
+
+
+def metrics_card(vals, ranks, team):
+    if vals is None or team not in vals.index:
+        return None
+    n = len(vals)
+    rows, last = "", None
+    order = sorted(TEAM_METRICS, key=lambda x: ["Control", "Attack", "Pressing", "Defence"].index(x[4]))
+    for lab, _, kind, _, grp in order:
+        if lab not in vals:
+            continue
+        v, r = vals.loc[team, lab], ranks.loc[team, lab]
+        if pd.isna(v):
+            continue
+        if grp != last:
+            rows += (f'<div style="font-size:10.5px; letter-spacing:.08em; color:{MUTED}; font-weight:800; '
+                     f'margin:12px 0 2px">{grp.upper()}</div>')
+            last = grp
+        avg = vals[lab].mean()
+        fmt = (lambda x: f"{x:.1f}%") if "%" in lab else (lambda x: f"{x:.0f}") if kind == "keep" or abs(avg) >= 50 \
+            else (lambda x: f"{x:.2f}") if abs(avg) < 5 else (lambda x: f"{x:.1f}")
+        score = (n - r + 1) / n * 100
+        c = GREEN if r <= n / 3 else YELLOW if r <= 2 * n / 3 else ORANGE
+        rows += (f'<div style="display:flex; align-items:center; gap:12px; padding:5px 0; border-bottom:1px solid #EEF0F3">'
+                 f'<div style="width:210px; font-size:13.5px; color:{INK}">{html.escape(lab)}</div>'
+                 f'<div style="width:58px; text-align:right; font-size:13.5px; font-weight:700; color:{INK}">{fmt(v)}</div>'
+                 f'<div style="width:62px; text-align:right; font-size:11.5px; color:{MUTED}">avg {fmt(avg)}</div>'
+                 f'<div class="fx-bar" style="height:9px"><div style="width:{score:.0f}%; background:{c}"></div></div>'
+                 f'<div style="width:52px; text-align:right; font-size:13px; font-weight:800; color:{INK}">'
+                 f'{int(r)}º<span style="color:{MUTED}; font-weight:400">/{n}</span></div></div>')
+    return (f'<div class="fx-card"><div class="fx-title">TEAM METRICS · FOTMOB</div>{rows}'
+            f'<div class="fx-note">Per match unless stated. avg = league average. 1º = best in the league '
+            f'(for xG against and goals conceded, 1º = fewest).</div></div>')
+
+
+def strengths_card(style, col):
+    n = max(style.shape[1], int(style.max().max()))
+    r = pd.to_numeric(style[col], errors="coerce").dropna()
+    r = r[~r.index.str.lower().str.contains("opponent")]
+    top, bot = r.sort_values().head(4), r.sort_values().tail(4)[::-1]
+    li = lambda s, c: "".join(f'<div style="display:flex; justify-content:space-between; padding:5px 0; '  # noqa: E731
+                              f'border-bottom:1px solid #EEF0F3; font-size:13.5px; color:{INK}"><span>{html.escape(m)}'
+                              f'</span><b style="color:{c}">{int(v)}º/{n}</b></div>' for m, v in s.items())
+    return (f'<div class="fx-card"><div class="fx-title">STRENGTHS</div>{li(top, GREEN)}'
+            f'<div class="fx-title" style="margin-top:18px">WEAKNESSES</div>{li(bot, ORANGE)}</div>')
+
+
+def needs_card(active, pool, team):
+    if not active:
+        return (f'<div class="fx-card"><div class="fx-title">WHAT THEY ASK OF {D.POOL_SHORT[pool].upper()}'
+                f'</div><div class="fx-note">No style trait stands out: the ranking '
+                f'falls back to level.</div></div>')
+    rows = ""
+    for name, t, w, metrics in active:
+        mets = ", ".join("height" if k == "height" else D.LABEL.get(k, k) for k in metrics)
+        rows += (f'<div style="padding:7px 0; border-bottom:1px solid #EEF0F3">'
+                 f'<div style="display:flex; align-items:center; gap:12px">'
+                 f'<div style="width:150px; font-size:14px; font-weight:700; color:{INK}">{html.escape(name)}</div>'
+                 f'<div class="fx-bar" style="height:9px"><div style="width:{w * 100:.0f}%; background:{GREEN}"></div></div>'
+                 f'<div style="width:40px; text-align:right; font-size:12.5px; color:{MUTED}">{w * 100:.0f}%</div></div>'
+                 f'<div style="font-size:12px; color:{MUTED}; margin-top:2px">{html.escape(mets)}</div></div>')
+    return (f'<div class="fx-card"><div class="fx-title">WHAT THEY ASK OF {D.POOL_SHORT[pool].upper()}</div>{rows}'
+            f'<div class="fx-note">Weight = how far above the league median the team is in that trait. '
+            f'Only traits above the median count.</div></div>')
