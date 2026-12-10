@@ -1,5 +1,6 @@
 """Gráficos en matplotlib: informe de jugador, ranking de rol y cuadrante."""
 import io
+import textwrap
 import os
 
 import matplotlib
@@ -364,29 +365,54 @@ def role_insights_ranking(rs, df, meta, pool):
     return out
 
 
+# paleta clara (minimalista) para ranking de rol y cuadrante
+LP, LINK, LGREY, LLINE, LHAIR, LACC = "#FAFAF7", "#14161A", "#5C5F66", "#DCDCD5", "#ECECE6", "#C8102E"
+
+
+def _insights_light(fig, x0, x1, ytop, lines, Y, H):
+    """Key insights como lista numerada con líneas finas (sin caja)."""
+    fig.text(x0, Y(ytop), "KEY INSIGHTS", fontsize=7.5, fontweight="bold", color=LGREY)
+    y = ytop + 0.12
+    for i, l in enumerate(lines):
+        wrapped = textwrap.wrap(l, 118)
+        y += 0.3
+        fig.text(x0, Y(y + 0.01), f"{i + 1:02d}", fontsize=15, fontfamily=TITLE_FONT, color=LACC)
+        for j, ln in enumerate(wrapped):
+            fig.text(x0 + 0.045, Y(y - 0.02 + 0.2 * j), ln, fontsize=9, color=LINK)
+        y += 0.2 * (len(wrapped) - 1) + 0.1
+        fig.add_artist(plt.Line2D([x0, x1], [Y(y), Y(y)], color=LHAIR, lw=0.7))
+    return y
+
+
 def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo, n=10):
     plt.rcParams.update({"font.family": "DejaVu Sans"})
     r = rs.sort_values("Index", ascending=False).head(n)
     X, Yn = meta["x"], meta["y"]
     lines = role_insights_ranking(rs, df, meta, pool)
     W = 9.2
-    H = 2.75 + 0.24 * len(lines) + 0.6 + 0.68 * len(r) + 0.85
-    fig = plt.figure(figsize=(W, H), facecolor=BG)
+    H = 2.95 + 0.42 * len(lines) + 0.75 + 0.6 * len(r) + 1.0
+    fig = plt.figure(figsize=(W, H), facecolor=LP)
     Y = lambda y: 1 - y / H  # noqa: E731
     season = df["season"].dropna().iloc[0] if df["season"].notna().any() else ""
+    hl = lambda y, x0=0.05, x1=0.95, c=LLINE, lw=0.8: fig.add_artist(  # noqa: E731
+        plt.Line2D([x0, x1], [Y(y), Y(y)], color=c, lw=lw))
 
-    _img(fig, league_logo, 0.085, Y(0.72), 0.9, 0.9, W, H)
-    fig.text(0.155, Y(0.92), meta["title"].upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
-    fig.text(0.155, Y(1.22), f"{league} {season} · Complete "
-             f"{ROLE_NOUN[pool]} Index (0–100) = {X} + {Yn} · {MODE['source']} percentiles", fontsize=9, color=MUTED)
-    y = _insights_box(fig, 0.04, 0.9, 1.45, lines, Y, H)
+    fig.text(0.05, Y(0.42), f"ROLE RANKING · {league} {season}".upper(), fontsize=7.5, fontweight="bold",
+             color=LGREY)
+    fig.text(0.95, Y(0.42), handle.upper(), fontsize=7.5, fontweight="bold", color=LGREY, ha="right")
+    hl(0.52, c=LINK, lw=0.9)
+    _img(fig, league_logo, 0.095, Y(1.12), 0.75, 0.75, W, H)
+    fig.text(0.155, Y(1.25), meta["title"].upper(), fontsize=42, color=LINK, fontfamily=TITLE_FONT)
+    fig.text(0.155, Y(1.55), f"Complete {ROLE_NOUN[pool]} Index (0–100) = {X} + {Yn} · {MODE['source']} "
+             f"percentiles", fontsize=9, color=LGREY)
+    y = _insights_light(fig, 0.05, 0.95, 2.0, lines, Y, H)
 
     cols = {"A": 0.53, "B": 0.61, "k1": 0.70, "k2": 0.78, "min": 0.86, "idx": 0.935}
-    y += 0.35
-    for (a, b, lab) in [("A", "B", "ROLE SCORE (0–100)"), ("k1", "k2", "PERCENTILE RANK")]:
-        xm = (cols[a] + cols[b]) / 2
-        fig.text(xm, Y(y), lab, fontsize=7, color=MUTED, ha="center")
-        fig.add_artist(plt.Line2D([cols[a] - 0.035, cols[b] + 0.035], [Y(y + 0.08)] * 2, color="#35405A", lw=0.8))
+    y += 0.45
+    for (a_, b_, lab) in [("A", "B", "ROLE SCORE (0–100)"), ("k1", "k2", "PERCENTILE RANK")]:
+        xm = (cols[a_] + cols[b_]) / 2
+        fig.text(xm, Y(y), lab, fontsize=6.5, fontweight="bold", color=LGREY, ha="center")
+        hl(y + 0.08, cols[a_] - 0.035, cols[b_] + 0.035, LLINE)
     y += 0.35
     heads = {"A": X, "B": Yn, "k1": f"{D.LABEL.get(meta['k1'], '')}", "k2": f"{D.LABEL.get(meta['k2'], '')}",
              "min": "AGE" if MODE["csv"] else "MINS", "idx": "INDEX"}
@@ -394,47 +420,51 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
         words = t.upper().split()
         if len(words) > 1 and k != "idx":
             t = " ".join(words[: len(words) // 2]) + "\n" + " ".join(words[len(words) // 2:])
-        fig.text(cols[k], Y(y), t.upper(), fontsize=6.5, color=MUTED, ha="center", va="center", linespacing=1.2)
-    y += 0.05
+        fig.text(cols[k], Y(y), t.upper(), fontsize=6.3, color=LGREY, ha="center", va="center", linespacing=1.2)
+    y += 0.2
+    hl(y, c=LINK, lw=0.9)
 
     for i, (u, q) in enumerate(r.iterrows(), 1):
-        y += 0.68
+        y += 0.3
         pl = df.loc[u]
         top1 = i == 1
-        fig.add_artist(FancyBboxPatch((0.04, Y(y + 0.3)), 0.92, 0.6 / H, boxstyle="round,pad=0,rounding_size=0.008",
-                                      fc="#1A2740" if top1 else PANEL, ec=TEAL if top1 else "none", lw=1.2))
-        fig.text(0.075, Y(y), str(i), fontsize=22, color=TEAL if top1 else "#7F8AA3",
+        if top1:
+            fig.add_artist(Rectangle((0.045, Y(y + 0.24)), 0.004, 0.48 / H, color=LACC))
+        fig.text(0.078, Y(y), str(i), fontsize=21, color=LACC if top1 else "#9A9DA3",
                  fontfamily=TITLE_FONT, ha="center", va="center")
-        _img(fig, crest(pl["team_id"]), 0.135, Y(y), 0.44, 0.44, W, H)
-        fig.text(0.18, Y(y - 0.09), pl["player"], fontsize=11.5, fontweight="bold", color=TXT, va="center")
+        _img(fig, crest(pl["team_id"]), 0.135, Y(y), 0.38, 0.38, W, H)
+        fig.text(0.175, Y(y - 0.09), pl["player"], fontsize=11, fontweight="bold", color=LINK, va="center")
         agetxt = "" if pd.isna(pl.get("age")) else f" · {int(pl['age'])} y/o"
-        fig.text(0.18, Y(y + 0.13), f"{pl['team']} · {D.ROLE_LABEL[pl['role']]}{agetxt}", fontsize=7.5, color=MUTED,
-                 va="center")
+        fig.text(0.175, Y(y + 0.13), f"{pl['team']} · {D.ROLE_LABEL[pl['role']]}{agetxt}", fontsize=7.5,
+                 color=LGREY, va="center")
         for k, v in (("A", q[X]), ("B", q[Yn]), ("k1", q["k1"]), ("k2", q["k2"])):
             v = 0 if pd.isna(v) else v
-            fig.text(cols[k], Y(y), f"{v:.0f}", fontsize=11.5, fontweight="bold", ha="center", va="center",
-                     color=TEAL if v >= 85 else TXT)
+            fig.text(cols[k], Y(y), f"{v:.0f}", fontsize=11, fontweight="bold", ha="center", va="center",
+                     color=LACC if v >= 85 else LINK)
         mval = ("–" if pd.isna(pl.get("age")) else f"{int(pl['age'])}") if MODE["csv"] else f"{int(pl['minutes']):,}"
-        fig.text(cols["min"], Y(y), mval, fontsize=10, color=MUTED, ha="center", va="center")
-        s = 0.46
-        ax = fig.add_axes([cols["idx"] - s / W / 2, Y(y) - s / H / 2, s / W, s / H])
+        fig.text(cols["min"], Y(y), mval, fontsize=9.5, color=LGREY, ha="center", va="center")
+        sz = 0.44
+        ax = fig.add_axes([cols["idx"] - sz / W / 2, Y(y) - sz / H / 2, sz / W, sz / H])
         ax.set_zorder(5)
         ax.set_xlim(-1.2, 1.2)
         ax.set_ylim(-1.2, 1.2)
         ax.set_aspect("equal")
         ax.axis("off")
-        ax.add_patch(Wedge((0, 0), 1, 0, 360, width=0.22, color="#2A3550"))
-        ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * q["Index"], 90, width=0.22, color=TEAL))
-        ax.text(0, 0, f"{q['Index']:.0f}", ha="center", va="center", fontsize=10, fontweight="bold", color=TXT)
+        ax.add_patch(Wedge((0, 0), 1, 0, 360, width=0.12, color="#E3E3DC"))
+        ax.add_patch(Wedge((0, 0), 1, 90 - 3.6 * q["Index"], 90, width=0.12, color=LACC if top1 else LINK))
+        ax.text(0, 0, f"{q['Index']:.0f}", ha="center", va="center", fontsize=13, fontfamily=TITLE_FONT, color=LINK)
+        y += 0.3
+        hl(y, c=LHAIR, lw=0.7)
 
-    ftxt = _formula(meta)
-    fig.text(0.04, Y(H - 0.5), ftxt if len(ftxt) <= 210 else ftxt[:207] + "…", fontsize=6.5, color=MUTED)
+    hl(H - 0.86, c=LINK, lw=0.9)
+    for j, ln in enumerate(textwrap.wrap(_formula(meta), 175)[:2]):
+        fig.text(0.05, Y(H - 0.66 + 0.16 * j), ln, fontsize=6.5, color=LGREY)
     smp = (f"Sample: {len(rs)} {D.POOL_SHORT[pool]} in the CSV ({league})." if MODE["csv"] else
            f"Sample: {len(rs)} {D.POOL_SHORT[pool]} with ≥{minmin} mins in the {league}.")
-    fig.text(0.04, Y(H - 0.3), f"{smp} Scores rescaled 0–100 (best = 100). Green = 85+. Data: {MODE['source']}.",
-             fontsize=6.5, color=MUTED)
-    fig.text(0.96, Y(H - 0.3), handle, fontsize=8, color=TXT, ha="right", fontweight="bold")
-    return _png(fig, BG)
+    fig.text(0.05, Y(H - 0.3), f"{smp} Scores rescaled 0–100 (best = 100). Accent = 85+. Data: {MODE['source']}.",
+             fontsize=6.5, color=LGREY)
+    fig.text(0.95, Y(H - 0.3), handle, fontsize=8, color=LINK, ha="right", fontweight="bold")
+    return _png(fig, LP)
 
 
 def role_insights_quadrant(r, df, meta, pool):
@@ -464,59 +494,61 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
     gap = rs[Yn] - rs[X]
     labelled = set(rs.sort_values("Index", ascending=False).index[:n]) | set(highlight) | {gap.idxmax(), gap.idxmin()}
     lines = role_insights_quadrant(rs, df, meta, pool)
-    W, H = 10, 10.8
-    fig = plt.figure(figsize=(W, H), facecolor=BG)
+    W, H = 10, 11.2
+    fig = plt.figure(figsize=(W, H), facecolor=LP)
     Y = lambda y: 1 - y / H  # noqa: E731
-    fig.text(0.05, Y(0.8), f"{X} vs {Yn}".upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
-    fig.text(0.05, Y(1.1), f"{league} {D.POOL_SHORT[pool]} · role scores 0–100 built from {MODE['source']} percentiles "
+    season = df["season"].dropna().iloc[0] if df["season"].notna().any() else ""
+    fig.text(0.05, Y(0.42), f"ROLE QUADRANT · {league} {season}".upper(), fontsize=7.5, fontweight="bold",
+             color=LGREY)
+    fig.text(0.95, Y(0.42), handle.upper(), fontsize=7.5, fontweight="bold", color=LGREY, ha="right")
+    fig.add_artist(plt.Line2D([0.05, 0.95], [Y(0.52), Y(0.52)], color=LINK, lw=0.9))
+    fig.text(0.05, Y(1.25), f"{X} vs {Yn}".upper(), fontsize=42, color=LINK, fontfamily=TITLE_FONT)
+    fig.text(0.05, Y(1.55), f"{D.POOL_LABEL[pool]} · role scores 0–100 built from {MODE['source']} percentiles "
              + (f"among the {len(rs)} players in the CSV" if MODE["csv"] else
-                f"among the {len(rs)} players with ≥{minmin} mins"), fontsize=9, color=MUTED)
-    ytop = _insights_box(fig, 0.05, 0.95, 1.3, lines, Y, H) + 0.25
+                f"among the {len(rs)} players with ≥{minmin} mins"), fontsize=9, color=LGREY)
+    ytop = _insights_light(fig, 0.05, 0.95, 2.0, lines, Y, H) + 0.3
 
     ax = fig.add_axes([0.08, 0.075, 0.87, Y(ytop) - 0.075])
-    ax.set_facecolor(BG)
+    ax.set_facecolor(LP)
     ax.set_xlim(-9, 109)
     ax.set_ylim(-9, 109)
-    for s in ax.spines.values():
-        s.set_visible(False)
-    quads = [((-6, 52), "#152340", f"{Yn}, lacks {X}", "#2F6FDB", "top"),
-             ((52, 52), "#0F2D2C", f"{X} + {Yn}", TEAL, "top"),
-             ((-6, -6), "#161D2D", "Low impact", "#56607A", "bottom"),
-             ((52, -6), "#2A1B25", f"{X}, little {Yn.lower()}", "#E8743B", "bottom")]
-    for (x0, y0), fc, lab, lc, pos in quads:
-        ax.add_patch(FancyBboxPatch((x0 + 1, y0 + 1), 52, 52, boxstyle="round,pad=0,rounding_size=2.5",
-                                    fc=fc, ec="none", zorder=0))
-        ty = y0 + 51 if pos == "top" else y0 + 3
-        ax.text(x0 + 27, ty, lab.upper(), ha="center", va="top" if pos == "top" else "bottom", fontsize=7,
-                fontweight="bold", color=BG if lc == TEAL else TXT, zorder=3,
-                bbox=dict(boxstyle="round,pad=0.35", fc=lc, ec="none"))
-    ax.axvline(50, color="#56607A", ls="--", lw=0.8, zorder=1)
-    ax.axhline(50, color="#56607A", ls="--", lw=0.8, zorder=1)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.add_patch(Rectangle((50, 50), 59, 59, fc="#F1EFE8", ec="none", zorder=0))  # solo el cuadrante «ambos»
+    quads = [(-7, 107, f"{Yn}, lacks {X}", "left", "top", LGREY),
+             (107, 107, f"{X} + {Yn}", "right", "top", LACC),
+             (-7, -7, "Low impact", "left", "bottom", LGREY),
+             (107, -7, f"{X}, little {Yn.lower()}", "right", "bottom", LGREY)]
+    for x, y, lab, ha, va, c in quads:
+        ax.text(x, y, lab.upper(), ha=ha, va=va, fontsize=7.5, fontweight="bold", color=c, zorder=3)
+    ax.axvline(50, color="#9A9DA3", ls=(0, (2, 3)), lw=0.8, zorder=1)
+    ax.axhline(50, color="#9A9DA3", ls=(0, (2, 3)), lw=0.8, zorder=1)
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_yticks([0, 25, 50, 75, 100])
-    ax.tick_params(colors=MUTED, labelsize=9, length=0)
+    ax.tick_params(colors=LGREY, labelsize=8.5, length=0)
+
     def comp(name):
         ks = list(meta["used"][name])
         txt = ", ".join(D.LABEL[k] if D.LABEL[k].startswith("x") else D.LABEL[k].lower() for k in ks[:3])
         return txt + ("…" if len(ks) > 3 else "")
-    ax.set_xlabel(f"{X.upper()} →  ({comp(X)})", color=TXT, fontsize=9.5, labelpad=8)
-    ax.set_ylabel(f"{Yn.upper()} →  ({comp(Yn)})", color=TXT, fontsize=9.5, labelpad=8)
+    ax.set_xlabel(f"{X.upper()} →  ({comp(X)})", color=LINK, fontsize=9, labelpad=8)
+    ax.set_ylabel(f"{Yn.upper()} →  ({comp(Yn)})", color=LINK, fontsize=9, labelpad=8)
 
     placed = []
     for u, q in r.iterrows():
         pl = df.loc[u]
         x, y = q[X], q[Yn]
-        hl, lab = u in highlight, u in labelled
-        scale = 1.25 if hl else (1 if lab else 0.7)
+        hlt, lab = u in highlight, u in labelled
+        scale = 1.25 if hlt else (1 if lab else 0.7)
         img = crest(pl["team_id"])
         if img is not None:
-            oi = OffsetImage(np.asarray(img), zoom=(0.3 * 72 / img.size[1]) * scale, alpha=1 if lab else 0.55)
+            oi = OffsetImage(np.asarray(img), zoom=(0.3 * 72 / img.size[1]) * scale, alpha=1 if lab else 0.45)
             ax.add_artist(AnnotationBbox(oi, (x, y), frameon=False, zorder=5 if lab else 3))
         else:
-            ax.add_patch(Circle((x, y), 1.6 * scale, color=TEAL if hl else "#9AA6C0", alpha=1 if lab else 0.5,
-                                zorder=5 if lab else 3))
-        if hl:
-            ax.add_patch(Circle((x, y), 3.2, fc="none", ec=TEAL, lw=1.6, zorder=4))
+            ax.scatter([x], [y], s=70 * scale ** 2 if lab else 30, color=LACC if hlt else (LINK if lab else "#B5B7BB"),
+                       edgecolor=LP, lw=0.8, zorder=5 if lab else 3)
+        if hlt:
+            ax.scatter([x], [y], s=420, facecolor="none", edgecolor=LACC, lw=1.4, zorder=4)
         if not lab:
             continue
         name = pl["player"]
@@ -525,12 +557,14 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
         if any(abs(x - px) < 11 and abs(ly - py) < 3.5 for px, py in placed):
             ly, va = y + 3.4, "bottom"
         placed.append((x, ly))
-        ax.text(x, ly, short, ha="center", va=va, fontsize=8.5 if hl else 7.5, fontweight="bold",
-                color=TEAL if hl else TXT, zorder=7)
+        ax.text(x, ly, short, ha="center", va=va, fontsize=8.5 if hlt else 7.5, fontweight="bold",
+                color=LACC if hlt else LINK, zorder=7)
     mins_t = "" if MODE["csv"] else f" (≥{minmin} mins)"
-    fig.text(0.05, 0.018, f"Sample: {len(rs)} {D.POOL_SHORT[pool]}{mins_t} · names: top {n} by index · "
-             f"role scores rescaled 0–100 · Data: {MODE['source']} · {handle}", fontsize=7, color=MUTED)
-    return _png(fig, BG)
+    fig.add_artist(plt.Line2D([0.05, 0.95], [0.035, 0.035], color=LINK, lw=0.9))
+    fig.text(0.05, 0.016, f"Sample: {len(rs)} {D.POOL_SHORT[pool]}{mins_t} · names: top {n} by index · "
+             f"role scores rescaled 0–100 · Data: {MODE['source']}", fontsize=7, color=LGREY)
+    fig.text(0.95, 0.016, handle, fontsize=8, color=LINK, ha="right", fontweight="bold")
+    return _png(fig, LP)
 
 
 # ============================================================================
