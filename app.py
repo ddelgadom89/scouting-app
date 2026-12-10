@@ -239,7 +239,29 @@ with tabF:
 
 # --- Rol y cuadrante -----------------------------------------------------------
 with tab2:
-    rs, meta = D.role_scores(pdf, pool)
+    rpct = D.role_pct(pdf, pool, an)
+    presets = [sp for sp in D.ROLE_PRESETS.get(pool, [D.ROLES[pool]]) if D.preset_ok(sp, rpct)]
+    pnames = [sp[0] for sp in presets] + ["Personalizada"]
+    pick = st.selectbox("Combinación de ejes", pnames, key=f"rolepick_{pool}",
+                        format_func=lambda t: t if t == "Personalizada" else
+                        f"{t} · {presets[pnames.index(t)][1][0]} vs {presets[pnames.index(t)][2][0]}",
+                        help="Cada combinación cruza dos ejes hechos con varias métricas (percentiles ponderados). "
+                             "«Personalizada» para elegir tú las métricas de cada eje.")
+    spec = presets[0]
+    if pick == "Personalizada":
+        allk = list(rpct.columns)
+        e1, e2 = st.columns(2)
+        xn = e1.text_input("Nombre del eje X", "Eje X", key=f"xn_{pool}")
+        xk = e1.multiselect("Métricas del eje X", allk, default=allk[:2], format_func=D.LABEL.get, key=f"xk_{pool}")
+        yn = e2.text_input("Nombre del eje Y", "Eje Y", key=f"yn_{pool}")
+        yk = e2.multiselect("Métricas del eje Y", allk, default=allk[2:4], format_func=D.LABEL.get, key=f"yk_{pool}")
+        if xk and yk:
+            spec = (f"{xn} + {yn}", (xn or "X", {k: 1 for k in xk}), (yn or "Y", {k: 1 for k in yk}))
+        else:
+            st.warning("Elige al menos una métrica en cada eje. Mientras tanto se muestra la primera combinación.")
+    else:
+        spec = presets[pnames.index(pick)]
+    rs, meta = D.role_scores(pdf, pool, spec)
     st.caption(f"{meta['title']}: {meta['x']} + {meta['y']}. Puntuaciones 0–100 dentro de la muestra "
                f"({len(pdf)} jugadores).")
     rs = rs.loc[view.index]

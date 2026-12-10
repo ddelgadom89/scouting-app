@@ -113,6 +113,7 @@ LABEL.update({k: v[0] for k, v in SHARE.items()})
 SHOT_KEYS = ["hdr_goals", "hdr_xg", "sp_goals", "sp_xg"]
 SHOT_LABEL = {"hdr_goals": "Headed goals", "hdr_xg": "Headed xG", "sp_goals": "Set-piece goals",
               "sp_xg": "Set-piece xG"}
+LABEL.update(SHOT_LABEL)
 PCT_KEYS = {k for k, v in {**OUT_METRICS, **GK_METRICS}.items() if v[2] == "pct"} | set(SHARE)
 
 DEF_STD = ["recov", "tackles", "inter", "poss3"]
@@ -537,14 +538,88 @@ def _minmax(s):
     return (s - lo) / (hi - lo) * 100 if hi > lo else s * 0 + 50
 
 
-def role_scores(pool_df, pool):
-    title, (xa, xw), (ya, yw) = ROLES[pool]
-    an = analyze(pool_df, pool)
-    pct = an["pct"]
+# Combinaciones de ejes por posición para el cuadrante y el ranking de rol: (título, (eje X, pesos), (eje Y, pesos))
+ROLE_PRESETS = {
+    "W": [ROLES["W"],
+          ("Inside forwards", ("Goal threat", {"xg": .4, "shots": .3, "box": .3}),
+           ("Carrying", {"drib": .6, "dribpct": .4})),
+          ("Creative wingers", ("Chance creation", {"xa": .35, "chances": .35, "bigch": .3}),
+           ("Dribbling", {"drib": .6, "dribpct": .4})),
+          ("Two-way wingers", ("Final-third output", {"xg": .3, "xa": .3, "chances": .2, "box": .2}),
+           ("Defensive work", {"poss3": .4, "recov": .3, "tackles": .3})),
+          ("Wide playmakers", ("Creation", {"xa": .35, "chances": .35, "bigch": .3}),
+           ("Ball security", {"passpct": .5, "passes": .5}))],
+    "ST": [ROLES["ST"],
+           ("Box strikers", ("Box presence", {"box": .5, "xg": .5}), ("Shot volume", {"shots": .5, "sot": .5})),
+           ("Clinical finishers", ("Chance quality", {"xg": .6, "box": .4}), ("Goals scored", {"goals": 1})),
+           ("Pressing forwards", ("Goal threat", {"xg": .4, "goals": .3, "shots": .3}),
+            ("Pressing", {"poss3": .5, "recov": .3, "tackles": .2})),
+           ("False nines", ("Creation", {"xa": .35, "chances": .35, "bigch": .3}),
+            ("Ball involvement", {"passes": .5, "drib": .3, "passpct": .2})),
+           ("Aerial strikers", ("Box presence", {"box": .5, "xg": .5}),
+            ("Aerial threat", {"hdr_xg": .5, "hdr_goals": .3, "sp_xg": .2}))],
+    "CAM": [ROLES["CAM"],
+            ("Goal-scoring midfielders", ("Goal threat", {"xg": .4, "shots": .3, "box": .3}),
+             ("Creation", {"xa": .35, "chances": .35, "bigch": .3})),
+            ("Box-to-box midfielders", ("Attacking output", {"xg": .3, "xa": .3, "box": .2, "shots": .2}),
+             ("Defensive work", {"recov": .35, "tackles": .35, "inter": .3})),
+            ("Deep playmakers", ("Distribution", {"passes": .4, "long": .35, "passpct": .25}),
+             ("Ball winning", {"recov": .4, "inter": .3, "tackles": .3})),
+            ("Dribblers vs passers", ("Carrying", {"drib": .6, "dribpct": .4}),
+             ("Passing", {"passes": .5, "passpct": .5}))],
+    "DM": [ROLES["DM"],
+           ("Destroyers", ("Tackling", {"tackles": .6, "recov": .4}), ("Reading the game", {"inter": .6, "blocks": .4})),
+           ("Regista", ("Distribution", {"passes": .4, "long": .4, "passpct": .2}),
+            ("Creation", {"chances": .5, "xa": .5})),
+           ("Pressing No. 6s", ("Winning it high", {"poss3": .6, "recov": .4}),
+            ("Ball security", {"passpct": .5, "passes": .5}))],
+    "FB": [ROLES["FB"],
+           ("Wing-backs", ("Final-third output", {"chances": .3, "xa": .3, "box": .2, "drib": .2}),
+            ("Ball progression", {"long": .4, "passes": .3, "drib": .3})),
+           ("Inverted full-backs", ("Build-up", {"passes": .5, "passpct": .5}),
+            ("Defending", {"tackles": .3, "inter": .3, "recov": .2, "clear": .2})),
+           ("Aggressive full-backs", ("Creation", {"chances": .4, "xa": .4, "bigch": .2}),
+            ("Pressing", {"poss3": .5, "tackles": .3, "recov": .2}))],
+    "CB": [ROLES["CB"],
+           ("Front-foot vs readers", ("Front-foot defending", {"tackles": .6, "recov": .4}),
+            ("Reading the game", {"inter": .6, "blocks": .4})),
+           ("Box defenders", ("Box defending", {"clear": .5, "blocks": .5}),
+            ("Ball playing", {"long": .5, "passes": .5})),
+           ("Progressive centre-backs", ("Long passing", {"long": .6, "passpct": .4}), ("Carrying", {"drib": 1})),
+           ("Set-piece centre-backs", ("Defending", {"clear": .4, "blocks": .3, "inter": .3}),
+            ("Set-piece threat", {"sp_xg": .4, "hdr_xg": .4, "hdr_goals": .2}))],
+    "GK": [ROLES["GK"],
+           ("Shot-stopping vs results", ("Shot stopping", {"savepct": .5, "gp": .5}),
+            ("Results", {"gc": .5, "cspct": .5})),
+           ("Modern keepers", ("Distribution", {"gkpass": 1}), ("Sweeping", {"sweeper": .6, "claims": .4})),
+           ("Busy vs efficient", ("Workload", {"saves": 1}), ("Efficiency", {"savepct": .5, "gp": .5}))],
+}
+
+
+def role_pct(pool_df, pool, an=None):
+    """Percentiles del análisis + los del mapa de tiros (cabeza y balón parado) si el repo los tiene."""
+    an = an or analyze(pool_df, pool)
+    pct = an["pct"].copy()
+    for k in SHOT_KEYS:
+        if k in pool_df and pool_df[k].notna().sum() >= 8 and pool_df[k].nunique() > 1:
+            pct[k] = pool_df[k].rank(pct=True) * 100
+    return pct
+
+
+def preset_ok(spec, pct):
+    """La combinación tiene al menos una métrica con datos en cada eje."""
+    return all(any(k in pct and pct[k].notna().any() for k in w) for _, w in (spec[1], spec[2]))
+
+
+def role_scores(pool_df, pool, spec=None):
+    title, (xa, xw), (ya, yw) = spec or ROLES[pool]
+    if xa == ya:
+        ya = ya + " (Y)"
+    pct = role_pct(pool_df, pool)
     used = {}
     out = pd.DataFrame(index=pool_df.index)
     for name, w in ((xa, xw), (ya, yw)):
-        w = {k: v for k, v in w.items() if k in pct}
+        w = {k: v for k, v in w.items() if k in pct and pct[k].notna().any()}
         used[name] = w
         tot = sum(w.values())
         out[name] = _minmax(sum(pct[k].fillna(50) * v for k, v in w.items()) / tot) if w else 50

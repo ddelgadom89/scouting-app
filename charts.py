@@ -353,7 +353,7 @@ def role_insights_ranking(rs, df, meta, pool):
     X, Yn = meta["x"], meta["y"]
     r = rs.sort_values("Index", ascending=False)
     b = r.index[0]
-    out = [f"{df.loc[b, 'player']} is the most complete {ROLE_NOUN[pool]}: {r.loc[b, X]:.0f} in {X} "
+    out = [f"{df.loc[b, 'player']} leads the {meta['title']} index: {r.loc[b, X]:.0f} in {X} "
            f"and {r.loc[b, Yn]:.0f} in {Yn}."]
     t = r.head(10)
     d = t[X] - t[Yn]
@@ -403,7 +403,7 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
     hl(0.52, c=LINK, lw=0.9)
     _img(fig, league_logo, 0.095, Y(1.12), 0.75, 0.75, W, H)
     fig.text(0.155, Y(1.25), meta["title"].upper(), fontsize=42, color=LINK, fontfamily=TITLE_FONT)
-    fig.text(0.155, Y(1.55), f"Complete {ROLE_NOUN[pool]} Index (0–100) = {X} + {Yn} · {MODE['source']} "
+    fig.text(0.155, Y(1.55), f"{D.POOL_LABEL[pool]} · Index (0–100) = {X} + {Yn} · {MODE['source']} "
              f"percentiles", fontsize=9, color=LGREY)
     y = _insights_light(fig, 0.05, 0.95, 2.0, lines, Y, H)
 
@@ -498,7 +498,7 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
     fig = plt.figure(figsize=(W, H), facecolor=LP)
     Y = lambda y: 1 - y / H  # noqa: E731
     season = df["season"].dropna().iloc[0] if df["season"].notna().any() else ""
-    fig.text(0.05, Y(0.42), f"ROLE QUADRANT · {league} {season}".upper(), fontsize=7.5, fontweight="bold",
+    fig.text(0.05, Y(0.42), f"{meta['title']} · {league} {season}".upper(), fontsize=7.5, fontweight="bold",
              color=LGREY)
     fig.text(0.95, Y(0.42), handle.upper(), fontsize=7.5, fontweight="bold", color=LGREY, ha="right")
     fig.add_artist(plt.Line2D([0.05, 0.95], [Y(0.52), Y(0.52)], color=LINK, lw=0.9))
@@ -529,7 +529,8 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
 
     def comp(name):
         ks = list(meta["used"][name])
-        txt = ", ".join(D.LABEL[k] if D.LABEL[k].startswith("x") else D.LABEL[k].lower() for k in ks[:3])
+        txt = ", ".join(D.LABEL[k] if D.LABEL[k].startswith("x") else D.LABEL[k][0].lower() + D.LABEL[k][1:]
+                        for k in ks[:3])
         return txt + ("…" if len(ks) > 3 else "")
     ax.set_xlabel(f"{X.upper()} →  ({comp(X)})", color=LINK, fontsize=9, labelpad=8)
     ax.set_ylabel(f"{Yn.upper()} →  ({comp(Yn)})", color=LINK, fontsize=9, labelpad=8)
