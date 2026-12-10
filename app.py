@@ -18,6 +18,7 @@ import style as S
 import wy
 import csvmode
 import teams as T
+import sheet as SH
 
 # Streamlit Cloud a veces conserva en memoria módulos antiguos tras subir archivos: recargarlos siempre
 D = importlib.reload(D)
@@ -25,6 +26,7 @@ C, F, S = importlib.reload(C), importlib.reload(F), importlib.reload(S)
 wy = importlib.reload(wy)
 csvmode = importlib.reload(csvmode)
 T = importlib.reload(T)
+SH = importlib.reload(SH)
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
@@ -212,68 +214,28 @@ with tabF:
     ranks = S.factor_ranks(p["team"], styles.get(league), D.team_context(league))
     flags, notes = S.context(pool, p["team"], ranks, padj_on)
     ps_all = F.pillar_scores(an, uid)
-    sty = styles.get(league)
-    scol = S.match_team(p["team"], sty.columns) if sty is not None else None
+    model = SH.build(p, an, pdf, pool, league, minmin, ps_all, flags, notes, sims, padj_on, c1, c2,
+                     p.get("season", "") if pd.notna(p.get("season", "")) else "")
     with st.spinner("Preparando ficha en PNG…"):
-        fpng = C.ficha_png(p, an, pool, league, minmin, ps_all, flags, notes, share_keys, share_pct, sims, padj_on,
-                           handle, crest, sty if scol else None, S.tags(sty, scol) if scol else None, scol)
+        fpng = SH.png(model, crest, handle)
     tabF.download_button("⬇ Descargar ficha (PNG)", fpng, f"{p['player'].replace(' ', '_')}_ficha.png", "image/png",
                          type="primary")
-    zr = an["zr"]
-    rank = int((zr > zr[uid]).sum()) + 1
-    zpct = zr.rank(pct=True)[uid] * 100
-    st.markdown(F.CSS + F.header(p), unsafe_allow_html=True)
+    st.markdown(SH.html(model), unsafe_allow_html=True)
     st.write("")
-    k1, k2, k3 = st.columns([1, 1.15, 2])
-    k1.markdown(F.ring(zpct, "OVERALL · PERCENTILE", f"Z-Rating {zr[uid]:.1f} · {rank}º of {len(zr)}: better than "
-                       f"{int((zr < zr[uid]).sum())} of the other {len(zr) - 1} {D.POOL_SHORT[pool]} in the {league}"),
-                unsafe_allow_html=True)
-    k2.markdown(F.stats_card(p, zr[uid], rank, len(zr), pool), unsafe_allow_html=True)
-    k3.markdown(F.value_card(p), unsafe_allow_html=True)
-    st.write("")
-    left, right = st.columns([2, 1])
-    with left:
-        ps = F.pillar_scores(an, uid)
-        rows = "".join(F.bar_row(name, ps[name], rank_txt=F.rank_txt(an["pillars"][name], uid))
-                       for name in an["pillars"].columns)
-        st.markdown(f'<div class="fx-card"><div class="fx-title">PERFORMANCE</div>'
-                    f'<div class="fx-note" style="margin:-6px 0 6px">P = percentile vs the {len(pdf)} '
-                    f'{D.POOL_SHORT[pool]} in the {league} (min. {minmin} mins): P80 = better than 80% of them. '
-                    f'Right: rank in the sample.</div>{rows}</div>', unsafe_allow_html=True)
-        for name, ks in D.pillars_for(pool).items():
-            ks = [k for k in ks if k in an["keys"]]
-            if not ks or name not in an["pillars"]:
-                continue
-            with st.expander(f"{name} · P{ps[name]:.0f}"):
-                st.markdown("".join(F.bar_row(D.LABEL[k] + (" (adj.)" if padj_on and k in D.PADJ_KEYS else ""),
-                                              an["pct"].loc[uid, k], C.fmt_val(k, p[k]), F.flag_html(flags.get(k)),
-                                              F.rank_txt(pdf[k], uid, k not in D.INVERT))
-                                    for k in ks)
-                            + f'<div class="fx-note">Grey: his value (per 90 unless stated) · P = percentile · right: '
-                              f'rank among {len(pdf)} {D.POOL_SHORT[pool]}</div>', unsafe_allow_html=True)
-        if share_keys:
+    if share_keys:
+        with st.expander("Share of team output"):
             rows = "".join(F.bar_row(D.LABEL[k].replace(" share", ""), share_pct.loc[uid, k],
                                      "–" if pd.isna(p[k]) else f"{p[k]:.0f}% of team",
                                      rank_txt=F.rank_txt(pdf[k], uid)) for k in share_keys)
-            st.markdown(f'<div class="fx-card" style="margin-top:14px"><div class="fx-title">SHARE OF TEAM OUTPUT</div>'
-                        f'<div class="fx-note" style="margin:-6px 0 6px">Grey: % of his team\'s per-match output he '
-                        f'produces per 90 (a share) · P = percentile of that share vs the {len(pdf)} '
-                        f'{D.POOL_SHORT[pool]} (a ranking, not a %). Removes the "strong team" effect.</div>'
-                        f'{rows}</div>', unsafe_allow_html=True)
-    with right:
-        st.markdown(F.pitch(p), unsafe_allow_html=True)
-    st.write("")
-    st.markdown(S.context_card(notes, padj_on), unsafe_allow_html=True)
-    st.write("")
+            st.markdown(F.CSS + f'<div class="fx-card"><div class="fx-note" style="margin:0 0 6px">Grey: % of his '
+                        f'team\'s per-match output he produces per 90 · P = percentile of that share vs the {len(pdf)} '
+                        f'{D.POOL_SHORT[pool]}.</div>{rows}</div>', unsafe_allow_html=True)
     style_html = S.card(styles[league], p["team"]) if league in styles else None
     if style_html:
-        s1, s2 = st.columns([1.25, 1])
-        s1.markdown(style_html, unsafe_allow_html=True)
-        s2.markdown(F.similar_card(sims), unsafe_allow_html=True)
-    else:
-        if league in styles:
-            st.caption(f"No encuentro a {p['team']} en el CSV de estilo.")
-        st.markdown(F.similar_card(sims), unsafe_allow_html=True)
+        with st.expander("Team style (your CSV)", expanded=True):
+            st.markdown(F.CSS + style_html, unsafe_allow_html=True)
+    elif league in styles:
+        st.caption(f"No encuentro a {p['team']} en el CSV de estilo.")
 
 # --- Rol y cuadrante -----------------------------------------------------------
 with tab2:
