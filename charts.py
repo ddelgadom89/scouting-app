@@ -90,23 +90,41 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     rank_h = 1.97 + 0.37 * len(top) + (0.5 if extra else 0)
     sim_h = (1.75 + 0.72 * len(sims)) if len(sims) else 0
     H = 3.0 + bars_h + rank_h + sim_h + 0.85
-    fig = plt.figure(figsize=(W, H), facecolor="white")
+    PAPER = "#FAFAF7"
+    fig = plt.figure(figsize=(W, H), facecolor=PAPER)
     Y = lambda y: 1 - y / H  # noqa: E731
-    INK, GREY, LIGHT, TRACK = "#1A1A1A", "#666666", "#AAAAAA", "#E8EDF5"
+    INK, GREY, LIGHT, TRACK = "#14161A", "#5C5F66", "#8E9197", "#CFCFC7"
+    ov = fig.add_axes([0, 0, 1, 1], facecolor="none")  # capa para los puntos
+    ov.set_xlim(0, 1)
+    ov.set_ylim(0, 1)
+    ov.axis("off")
+    ov.set_zorder(4)
 
-    def hline(y, x0=0.07, x1=0.93, c="#BBBBBB", lw=1):
+    def hline(y, x0=0.07, x1=0.93, c="#DCDCD5", lw=0.8):
         fig.add_artist(plt.Line2D([x0, x1], [Y(y), Y(y)], color=c, lw=lw))
 
-    # franja superior
-    fig.add_artist(Rectangle((0, Y(0.09)), 0.5, 0.09 / H, color=c1))
-    fig.add_artist(Rectangle((0.5, Y(0.09)), 0.5, 0.09 / H, color=c2))
+    def lolli(xa, xb, y, frac, col, lw=2.4, s=34):
+        fig.add_artist(plt.Line2D([xa, xb], [Y(y), Y(y)], color=TRACK, lw=0.8, zorder=1))
+        xe = xa + (xb - xa) * max(0.0, min(1.0, frac))
+        fig.add_artist(plt.Line2D([xa, xe], [Y(y), Y(y)], color=col, lw=lw, zorder=2, solid_capstyle="butt"))
+        ov.scatter([xe], [Y(y)], s=s, color=col, edgecolor=PAPER, lw=1.2, zorder=5)
+
+    # franja superior fina con los colores del club
+    fig.add_artist(Rectangle((0, Y(0.05)), 0.5, 0.05 / H, color=c1))
+    fig.add_artist(Rectangle((0.5, Y(0.05)), 0.5, 0.05 / H, color=c2))
+    fig.text(0.07, Y(0.42), f"SCOUTING REPORT · {p['league']} {p['season']}".upper().strip(), fontsize=7.5,
+             fontweight="bold", color=GREY)
+    fig.text(0.93, Y(0.42), handle.upper(), fontsize=7.5, fontweight="bold", color=GREY, ha="right")
+    hline(0.52, c=INK, lw=0.9)
 
     # cabecera
-    _img(fig, crest(p["team_id"]), 0.112, Y(1.2), 0.95, 0.95, W, H)
+    _img(fig, crest(p["team_id"]), 0.112, Y(1.28), 0.9, 0.9, W, H)
     x0 = 0.18
-    fig.text(x0, Y(0.95), p["player"], fontsize=27, fontweight="bold", color=INK)
-    sub = f"{p['team']}  |  {D.ROLE_LABEL[p['role']]}  |  {p['league']} {p['season']}".strip()
-    fig.text(x0, Y(1.3), sub, fontsize=12, color=GREY)
+    nm_fs = 40 if len(p["player"]) <= 20 else 32
+    fig.text(x0, Y(1.12), p["player"].upper(), fontsize=nm_fs, fontfamily=TITLE_FONT, color=INK)
+    sub = f"{p['team']}  ·  {D.ROLE_LABEL[p['role']]}"
+    fig.add_artist(plt.Line2D([x0, x0 + 0.03], [Y(1.36), Y(1.36)], color=c2, lw=2))
+    fig.text(x0 + 0.04, Y(1.36), sub.upper(), fontsize=9, fontweight="bold", color=c1, va="center")
     info = []
     if pd.notna(p.get("pos_share")) and pool != "GK":
         info.append(f"{D.ROLE_LABEL[p['role']]} in {p['pos_share']:.0%} of his league minutes")
@@ -134,19 +152,18 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         if pd.notna(p.get("xa_tot")):
             figs.append(("xA", f"{p['xa_tot']:.1f}"))
         figs.append(("Z-Rating", f"{zr[uid]:.1f}"))
-    fs = 17 if len(figs) <= 7 else 15
-    widths = [max(len(v) * fs * 0.0011, len(k) * 0.0085) + 0.035 for k, v in figs]
-    scale = min(1.0, 0.76 / sum(widths))
-    xx = x0
-    for (k, v), w in zip(figs, widths):
-        fig.text(xx, Y(1.98), v, fontsize=fs, fontweight="bold", color=c1)
-        fig.text(xx, Y(2.2), k.upper(), fontsize=7.5, color=GREY)
-        xx += w * scale
-    hline(2.45)
+    hline(1.74)
+    hline(2.42)
+    cw = 0.86 / max(len(figs), 1)
+    for i, (k, v) in enumerate(figs):
+        xx = 0.07 + i * cw
+        fig.add_artist(plt.Line2D([xx, xx], [Y(1.74), Y(2.42)], color="#DCDCD5", lw=0.8))
+        fig.text(xx + 0.012, Y(2.13), v, fontsize=21 if len(figs) <= 8 else 18, fontfamily=TITLE_FONT, color=c1)
+        fig.text(xx + 0.012, Y(2.31), k.upper(), fontsize=6.3, fontweight="bold", color=GREY)
 
     # titular
     for i, line in enumerate(headline.split("\n")[:2]):
-        fig.text(0.07, Y(2.76 + i * 0.27), line, fontsize=12.5, style="italic", color=INK)
+        fig.text(0.07, Y(2.76 + i * 0.27), line, fontsize=12, color=INK)
 
     # barras
     y = 3.0 + 0.4
@@ -157,11 +174,11 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     bars_top = y
     for name, ks in groups:
         y += 0.36
-        fig.text(0.07, Y(y), name.upper(), fontsize=8.5, fontweight="bold", color=GREY, va="center")
-        hline(y, 0.19, 0.845, "#DDDDDD", 0.8)
-        fig.text(0.868, Y(y), "PILLAR", fontsize=7, color=GREY, va="center")
+        fig.text(0.07, Y(y - 0.03), name.upper(), fontsize=8.5, fontweight="bold", color=INK)
+        hline(y + 0.04, 0.07, 0.93, INK, 0.8)
+        fig.text(0.868, Y(y - 0.03), "PILLAR", fontsize=6.5, fontweight="bold", color=GREY)
         pv = an["pillars"].loc[uid, name]
-        fig.text(0.92, Y(y), f"{pv:.0f}", fontsize=9.5, color=c1, fontweight="bold", va="center")
+        fig.text(0.93, Y(y - 0.03), f"{pv:.0f}", fontsize=15, fontfamily=TITLE_FONT, color=c1, ha="right")
         y += 0.02
         for k in ks:
             y += 0.27
@@ -171,21 +188,20 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
             fig.text(0.295, Y(y), lab_, fontsize=10.5 if len(lab_) <= 24 else 9, color=INK, ha="right", va="center")
             if not MODE["csv"]:
                 fig.text(0.345, Y(y), fmt_val(k, p[k]), fontsize=8.5, color=GREY, ha="right", va="center")
-            hh = 0.17 / H
-            fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), bx1 - bx0, hh, color=TRACK, zorder=1))
             col = c2 if v >= 90 else c1
-            fig.add_artist(Rectangle((bx0, Y(y) - hh / 2), (bx1 - bx0) * v / 100, hh, color=col, zorder=2))
-            fig.text(0.868, Y(y), f"P{v:.0f}", fontsize=10.5, fontweight="bold",
+            lolli(bx0, bx1, y, v / 100, col)
+            fig.text(0.868, Y(y), f"P{v:.0f}", fontsize=10, fontweight="bold",
                      color=c2 if v >= 90 else INK, va="center")
+            hline(y + 0.135, 0.07, 0.93, "#ECECE6", 0.6)
     y += 0.2
-    for t in (0, 25, 50, 75, 100):
+    xm = (bx0 + bx1) / 2
+    fig.add_artist(plt.Line2D([xm, xm], [Y(y), Y(bars_top)], color="#B5B7BB", lw=0.6, ls=(0, (1, 3)), zorder=0))
+    for t in (0, 50, 100):
         xx = bx0 + (bx1 - bx0) * t / 100
-        fig.add_artist(plt.Line2D([xx, xx], [Y(y), Y(bars_top)], color="#CCCCCC", lw=0.6, ls=":", zorder=0))
-        fig.add_artist(plt.Line2D([xx, xx], [Y(y), Y(y + 0.05)], color="#999999", lw=0.8))
-        fig.text(xx, Y(y + 0.2), str(t), fontsize=8.5, color=GREY, ha="center")
-    fig.add_artist(plt.Line2D([bx0, bx1], [Y(y), Y(y)], color="#999999", lw=0.8))
-    cap = (f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the CSV ({p['league']}). Red = top 10%." if MODE["csv"]
-           else f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the {p['league']} (min. {minmin} mins). Red = top 10%.")
+        fig.text(xx, Y(y + 0.15), str(t), fontsize=8, color=GREY, ha="center")
+    cap = (f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the CSV ({p['league']}). Accent = top 10%." if MODE["csv"]
+           else f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the {p['league']} (min. {minmin} mins). "
+                f"Accent = top 10%.")
     fig.text(0.935, Y(y + 0.47), cap, fontsize=8.5, color=GREY, ha="right")
     y += 0.75
 
@@ -193,7 +209,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     y += 0.3
     hline(y)
     y += 0.55
-    fig.text(0.07, Y(y), f"{SC} ranking: {p['league']}", fontsize=15, fontweight="bold", color=INK)
+    fig.text(0.07, Y(y), f"{SC} ranking · {p['league']}".upper(), fontsize=22, fontfamily=TITLE_FONT, color=INK)
     y += 0.3
     fig.text(0.07, Y(y), (f"{D.POOL_LABEL[pool]} in the CSV. Score = mean percentile by pillar, weighted by position."
                           if MODE["csv"] else f"{D.POOL_LABEL[pool]}, min. {minmin} mins. 50 = position average."),
@@ -210,8 +226,9 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
 
     def row(u, r, y):
         me = u == uid
+        hline(y + 0.185, 0.07, 0.93, "#ECECE6", 0.6)
         if me:
-            fig.add_artist(Rectangle((0.06, Y(y) - 0.17 / H), 0.88, 0.34 / H, color=TRACK, zorder=0))
+            fig.add_artist(Rectangle((0.06, Y(y) - 0.17 / H), 0.004, 0.34 / H, color=c2, zorder=1))
         q = pool_df.loc[u]
         fig.text(0.07, Y(y), str(r), fontsize=11, fontweight="bold", color=c1 if me else GREY, va="center")
         _img(fig, crest(q["team_id"]), 0.118, Y(y), 0.26, 0.26, W, H)
@@ -223,9 +240,9 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
             fig.text(xx, Y(y), f"{v:.0f}", fontsize=10, ha="center", va="center",
                      color=c2 if v >= 65 else (INK if v >= 50 else GREY))
         z = zr[u]
-        wbar = 0.075 * max(0.05, (z - 30) / max(1, zmax - 30))
-        fig.add_artist(Rectangle((zx, Y(y) - 0.09 / H), wbar, 0.18 / H, color=c1, alpha=1 if me else 0.4))
-        fig.text(zx + wbar + 0.004, Y(y), f"{z:.1f}", fontsize=10, fontweight="bold", color=INK, va="center")
+        frac = max(0.05, (z - 30) / max(1, zmax - 30))
+        lolli(zx, zx + 0.075, y, frac, c1 if me else "#9A9DA3", lw=2 if me else 1.4, s=22 if me else 12)
+        fig.text(zx + 0.085, Y(y), f"{z:.1f}", fontsize=10, fontweight="bold", color=INK, va="center")
 
     for i, u in enumerate(top, 1):
         y += 0.37
@@ -242,7 +259,8 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         y += 0.3
         hline(y)
         y += 0.55
-        fig.text(0.07, Y(y), f"Most similar profiles in {sim_scope}", fontsize=15, fontweight="bold", color=INK)
+        fig.text(0.07, Y(y), f"Most similar profiles · {sim_scope}".upper(), fontsize=22, fontfamily=TITLE_FONT,
+                 color=INK)
         y += 0.3
         how = ("Pillar-balanced cosine similarity" if w_profile >= 1 else
                f"{w_profile:.0%} profile (pillar-balanced cosine) + {1 - w_profile:.0%} level "
@@ -265,10 +283,10 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
             if r.get("differs"):
                 expl.append(f"Differs: {r['differs']}")
             fig.text(0.14, Y(y + 0.26), "  ·  ".join(expl), fontsize=7.8, color=LIGHT, style="italic")
-            hh = 0.2 / H
-            fig.add_artist(Rectangle((0.53, Y(y - 0.13) - hh / 2), 0.33, hh, color=TRACK))
-            fig.add_artist(Rectangle((0.53, Y(y - 0.13) - hh / 2), 0.33 * r["sim"] / 100, hh, color=c1))
-            fig.text(0.868, Y(y - 0.13), f"{r['sim']:.0f}", fontsize=12, fontweight="bold", color=INK, va="center")
+            lolli(0.53, 0.86, y - 0.13, r["sim"] / 100, c1)
+            fig.text(0.93, Y(y - 0.13), f"{r['sim']:.0f}", fontsize=17, fontfamily=TITLE_FONT, color=INK,
+                     va="center", ha="right")
+            hline(y + 0.38, 0.07, 0.93, "#ECECE6", 0.6)
             if w_profile < 1:
                 gap = "higher" if r["level_gap"] > 0.25 else "lower" if r["level_gap"] < -0.25 else "similar"
                 fig.text(0.53, Y(y + 0.07), f"Profile {r['profile']:.0f}  ·  Level {r['level']:.0f} ({gap})",
@@ -276,7 +294,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
         y += 0.15
 
     # pie
-    hline(H - 0.62)
+    hline(H - 0.62, c=INK, lw=0.9)
     adjtxt = " Defensive actions possession-adjusted." if padj and pool != "GK" else ""
     foot1 = (f"Data: {MODE['source']}. Percentiles from the CSV. Made with Python & matplotlib." if MODE["csv"] else
              f"Data: FotMob, {p['updated']}. Per 90 unless stated.{adjtxt} Made with Python & matplotlib.")
@@ -286,7 +304,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
              f"Z-Rating: own z-score/pillar model vs {p['league']} players in the same position, 50 = average.")
     fig.text(0.07, Y(H - 0.2), foot2, fontsize=7.5, color=GREY)
     fig.text(0.93, Y(H - 0.3), handle, fontsize=10, fontweight="bold", color=INK, ha="right")
-    return _png(fig, "white")
+    return _png(fig, PAPER)
 
 
 def auto_headline(p, an, pool):
