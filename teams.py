@@ -100,7 +100,8 @@ DIMS = [
      {"ST": {"box": .5, "xg": .5}, "W": {"chances": .5, "xa": .5}, "FB": {"chances": .5, "xa": .5},
       "CAM": {"chances": .5, "xa": .5}, "GK": {"claims": 1}}),
     ("Set pieces", {"xg within 15s of set pieces", "set-piece goals"}, False,
-     {"ST": {"height": 1}, "CB": {"height": 1}, "GK": {"claims": 1}}),
+     {"ST": {"sp_xg": .35, "hdr_xg": .25, "hdr_goals": .2, "height": .2},
+      "CB": {"sp_xg": .35, "hdr_xg": .25, "hdr_goals": .2, "height": .2}, "GK": {"claims": 1}}),
 ]
 # carencias: rasgos donde el equipo está en la mitad baja -> lo que debería aportar el fichaje
 NEEDS = [
@@ -158,6 +159,9 @@ def candidates(df, pool, minmin, target_league, active, w_fit=0.6, exclude_team=
         pct = an["pct"].copy()
         if "height" in pdf:
             pct["height"] = pdf["height"].rank(pct=True) * 100
+        for k in D.SHOT_KEYS:  # del mapa de tiros (si el repo ya lo tiene)
+            if k in pdf and pdf[k].notna().sum() >= 8 and pdf[k].nunique() > 1:
+                pct[k] = pdf[k].rank(pct=True) * 100
         out = pd.DataFrame(index=pdf.index)
         tot = 0.0
         fit = pd.Series(0.0, index=pdf.index)
@@ -171,14 +175,15 @@ def candidates(df, pool, minmin, target_league, active, w_fit=0.6, exclude_team=
             tot += w
         out["Encaje"] = fit / tot if tot else 50.0
         adj = an["zr"] + 10 * D.LEVEL_K * (D.LEAGUE_STRENGTH.get(lg, 0.6) - s_target)
-        out["Nivel"] = ((adj - 35) / 30 * 100).clip(0, 100)
+        out["Nivel"] = ((adj - 30) / 45 * 100).clip(0, 100)  # 30 -> 0, 75 -> 100
         out["Z-Rating"] = an["zr"]
         frames.append(out)
     if not frames:
         return pd.DataFrame()
     res = pd.concat(frames)
     res["Score"] = w_fit * res["Encaje"] + (1 - w_fit) * res["Nivel"]
-    res = res.join(df[["player", "team", "league", "age", "market_value", "minutes", "team_id"]])
+    extra = [c for c in ("hdr_goals_tot", "sp_goals_tot", "hdr_xg_tot", "sp_xg_tot") if c in df]
+    res = res.join(df[["player", "team", "league", "age", "market_value", "minutes", "team_id"] + extra])
     if exclude_team is not None:
         res = res[~((res["league"] == target_league) & (res["team"] == exclude_team))]
     return res.sort_values("Score", ascending=False)
@@ -254,7 +259,7 @@ def needs_card(active, pool, team):
                 f'falls back to level.</div></div>')
     rows = ""
     for name, t, w, metrics in active:
-        mets = ", ".join("height" if k == "height" else D.LABEL.get(k, k) for k in metrics)
+        mets = ", ".join("Height" if k == "height" else D.SHOT_LABEL.get(k) or D.LABEL.get(k, k) for k in metrics)
         rows += (f'<div style="padding:7px 0; border-bottom:1px solid #EEF0F3">'
                  f'<div style="display:flex; align-items:center; gap:12px">'
                  f'<div style="width:150px; font-size:14px; font-weight:700; color:{INK}">{html.escape(name)}</div>'

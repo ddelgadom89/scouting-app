@@ -428,7 +428,10 @@ with tabT:
             res = res[res["market_value"].fillna(0) <= maxv * 1e6]
         res = res.head(nshow)
         dims = [n for n, *_ in active if n in res]
-        tbl = res[["player", "team", "league", "age", "market_value", "minutes", "Score", "Encaje", "Nivel", "Z-Rating"] + dims].copy()
+        sp_cols = [c for c in ("hdr_goals_tot", "sp_goals_tot") if "Set pieces" in dims and c in res
+                   and res[c].notna().any()]
+        tbl = res[["player", "team", "league", "age", "market_value", "minutes", "Score", "Encaje", "Nivel", "Z-Rating"]
+                  + dims + sp_cols].copy()
         tbl = tbl.rename(columns={n: T.DIM_ES.get(n, n) for n in dims})
         tbl["age"] = tbl["age"].round(0)
         for c in ["Score", "Encaje", "Nivel", "Z-Rating"] + [T.DIM_ES.get(n, n) for n in dims]:
@@ -441,8 +444,11 @@ with tabT:
                "Encaje": st.column_config.NumberColumn("Encaje", format="%d",
                                                        help="Media ponderada de sus percentiles en lo que pide el estilo del equipo"),
                "Nivel": st.column_config.NumberColumn("Nivel", format="%d",
-                                                      help=f"Z-Rating ajustado a la fuerza de la liga ({league}), en escala 0–100"),
-               "Z-Rating": st.column_config.NumberColumn("Z-Rating (su liga)", format="%.1f")}
+                                                      help=f"Z-Rating ajustado a la fuerza de la liga ({league}): 30 → 0, 75 → 100"),
+               "Z-Rating": st.column_config.NumberColumn("Z-Rating (su liga)", format="%.1f"),
+               "hdr_goals_tot": st.column_config.NumberColumn("Goles de cabeza", format="%d"),
+               "sp_goals_tot": st.column_config.NumberColumn("Goles a balón parado", format="%d",
+                                                             help="Córner, falta y saque de banda (sin penaltis)")}
         cfg.update({T.DIM_ES.get(n, n): st.column_config.NumberColumn(T.DIM_ES.get(n, n), format="P%d",
                     help="Percentil en su liga y posición") for n in dims})
         st.dataframe(tbl, column_config=cfg, hide_index=True, width="stretch", height=min(60 + 35 * len(tbl), 760))

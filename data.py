@@ -109,6 +109,10 @@ SHARE = {"sh_xg": ("xG share", "xg"), "sh_goals": ("Goals share", "goals"),
          "sh_box": ("Box touches share", "box"), "sh_passes": ("Passes share", "passes")}
 LABEL = {k: v[0] for k, v in {**OUT_METRICS, **GK_METRICS}.items()}
 LABEL.update({k: v[0] for k, v in SHARE.items()})
+# del mapa de tiros (por 90): goles y xG de cabeza, goles y xG a balón parado (córner, falta, saque)
+SHOT_KEYS = ["hdr_goals", "hdr_xg", "sp_goals", "sp_xg"]
+SHOT_LABEL = {"hdr_goals": "Headed goals", "hdr_xg": "Headed xG", "sp_goals": "Set-piece goals",
+              "sp_xg": "Set-piece xG"}
 PCT_KEYS = {k for k, v in {**OUT_METRICS, **GK_METRICS}.items() if v[2] == "pct"} | set(SHARE)
 
 DEF_STD = ["recov", "tackles", "inter", "poss3"]
@@ -251,6 +255,16 @@ def load_league(name, cfg):
     out["xa_tot"] = _num(raw, "expected_assists")
     out = pd.concat([out, _metrics(raw, OUT_METRICS)], axis=1)
     out = out[(out["role"] != "GK") & ~out["player_id"].isin(gk_ids)]
+    # remates de cabeza y a balón parado (mapa de tiros de cada partido: data/player_shots.csv)
+    ps = _read(f"{cfg['lineups']}/player_shots.csv") if cfg.get("lineups") else None
+    if ps is not None and "league" in ps:
+        ps = ps[ps["league"] == cfg["lkey"]].drop_duplicates("player_id").set_index("player_id")
+        if len(ps):
+            mins = out["minutes"].where(out["minutes"] > 0)
+            for c in SHOT_KEYS:
+                tot = out["player_id"].map(ps[c]).fillna(0) if c in ps else np.nan
+                out[c + "_tot"] = tot
+                out[c] = tot / mins * 90
 
     gk = None
     if gkraw is not None and len(gkraw):
