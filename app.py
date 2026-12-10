@@ -400,7 +400,9 @@ with tabT:
         mode = st.radio("Criterio", ["Su estilo", "Estilo + carencias"], horizontal=True,
                         help="Carencias: suma lo que le falta al equipo (gol, creación o defensa) cuando está en la mitad baja de la liga.")
     with a2:
-        scope = st.radio("Buscar en", ["Todas las ligas", "Otras ligas", "Su liga"], horizontal=True)
+        scope = st.radio("Buscar en", ["Su liga", "Top 5", "Resto de ligas"], horizontal=True,
+                         help="Top 5: Premier, LaLiga, Serie A, Bundesliga y Ligue 1. Resto: las demás. "
+                              "Su propia liga queda fuera de las otras dos opciones.")
     with a3:
         w_fit = st.slider("Peso del encaje", 0, 100, 60, step=10,
                           help="El resto es nivel: Z-Rating ajustado a la fuerza de la liga del equipo.") / 100
@@ -413,7 +415,10 @@ with tabT:
     st.markdown(T.needs_card(active, pool, team_col), unsafe_allow_html=True)
     st.write("")
     all_lg = sorted(df["league"].unique())
-    lgs = [league] if scope == "Su liga" else [l for l in all_lg if l != league] if scope == "Otras ligas" else all_lg
+    big5 = set(D.BIG5)
+    lgs = ([league] if scope == "Su liga"
+           else [l for l in all_lg if l in big5 and l != league] if scope == "Top 5"
+           else [l for l in all_lg if l not in big5 and l != league])
     res = T.candidates(df, pool, minmin, league, active, w_fit, exclude_team=fm_team, leagues=lgs)
     if res.empty:
         st.warning("No hay jugadores con esos filtros.")

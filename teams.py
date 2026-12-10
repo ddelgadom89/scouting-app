@@ -236,7 +236,9 @@ def metrics_card(vals, ranks, team):
 def strengths_card(style, col):
     n = max(style.shape[1], int(style.max().max()))
     r = pd.to_numeric(style[col], errors="coerce").dropna()
-    r = r[~r.index.str.lower().str.contains("opponent")]
+    # métricas de estilo (no son ni buenas ni malas): fuera de fortalezas y carencias
+    neutral = ("opponent", "vertical tendency", "long-ball share")
+    r = r[~r.index.str.lower().str.contains("|".join(neutral))]
     top, bot = r.sort_values().head(4), r.sort_values().tail(4)[::-1]
     li = lambda s, c: "".join(f'<div style="display:flex; justify-content:space-between; padding:5px 0; '  # noqa: E731
                               f'border-bottom:1px solid #EEF0F3; font-size:13.5px; color:{INK}"><span>{html.escape(m)}'
