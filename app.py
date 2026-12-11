@@ -214,19 +214,20 @@ with tabF:
     ranks = S.factor_ranks(p["team"], styles.get(league), D.team_context(league))
     flags, notes = S.context(pool, p["team"], ranks, padj_on)
     ps_all = F.pillar_scores(an, uid)
+    shots_lg = D.load_shots(league)
+    my_shots = shots_lg[shots_lg["player_id"] == int(p["player_id"])] if shots_lg is not None else None
     model = SH.build(p, an, pdf, pool, league, minmin, ps_all, flags, notes, sims, padj_on, c1, c2,
-                     p.get("season", "") if pd.notna(p.get("season", "")) else "")
+                     p.get("season", "") if pd.notna(p.get("season", "")) else "", shots=my_shots)
     with st.spinner("Preparando ficha en PNG…"):
         fpng = SH.png(model, crest, handle)
     tabF.download_button("⬇ Descargar ficha (PNG)", fpng, f"{p['player'].replace(' ', '_')}_ficha.png", "image/png",
                          type="primary")
     st.markdown(SH.html(model), unsafe_allow_html=True)
     st.write("")
-    shots_lg = D.load_shots(league)
     if pool != "GK" and shots_lg is not None:
-        mysh = shots_lg[shots_lg["player_id"] == int(p["player_id"])]
+        mysh = my_shots
         if len(mysh):
-            with st.expander("Mapa de tiros", expanded=True):
+            with st.expander("Mapa de tiros (PNG aparte)", expanded=False):
                 np_n = int((~mysh["penalty"]).sum())
                 spng = C.shot_map(mysh, p["player"], f"{p['team']} · {league} {p.get('season', '')} · {np_n} "
                                   f"non-penalty shots in {int(p['matches'])} games", handle,

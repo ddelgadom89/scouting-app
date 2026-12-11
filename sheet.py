@@ -95,7 +95,28 @@ def _net(fl):
     return sum(d for d, _ in fl) if fl else 0
 
 
-def build(p, an, pdf, pool, league, minmin, ps, flags, notes, sims, padj, c1, c2, season=""):
+def shot_summary(sh):
+    """Tiros sin penaltis de un jugador -> (lista de tiros, cifras)."""
+    if sh is None or not len(sh):
+        return None
+    sh = sh[~sh["penalty"]] if "penalty" in sh else sh
+    if not len(sh):
+        return None
+    n = len(sh)
+    xg = float(sh["xg"].sum())
+    dist = float(np.sqrt((105 - sh["x"]) ** 2 + (sh["y"] - 34) ** 2).mean())
+    stats = [("Shots", str(n)), ("Goals", str(int(sh["goal"].sum()))), ("npxG", f"{xg:.1f}"),
+             ("xG per shot", f"{xg / n:.2f}"), ("Avg distance", f"{dist:.0f} m"),
+             ("Headers", str(int(sh["header"].sum()))), ("Set-piece shots", str(int(sh["set_piece"].sum())))]
+    if "on_target" in sh:
+        ot = sh["on_target"].astype(str).str.lower().isin(["true", "1"]).mean()
+        stats.insert(4, ("On target", f"{ot:.0%}"))
+    pts = [dict(x=float(r.x), y=float(r.y), xg=float(0.02 if pd.isna(r.xg) else r.xg), goal=bool(r.goal),
+                header=bool(r.header)) for r in sh.itertuples()]
+    return dict(points=pts, stats=stats, low=max(52.5, min(66.0, sh["x"].min() - 3)))
+
+
+def build(p, an, pdf, pool, league, minmin, ps, flags, notes, sims, padj, c1, c2, season="", shots=None):
     uid = p.name
     pct = an["pct"]
     n = len(pdf)
@@ -225,7 +246,7 @@ def build(p, an, pdf, pool, league, minmin, ps, flags, notes, sims, padj, c1, c2
         overall=overall, rank=rank, n=len(zr), short=short, roles=roles[:3], pillars=pillars, points=points[:4],
         positions=br, pos_note=src, notes=notes, similar=sim, accent=_accent(c1, c2), minmin=minmin,
         updated=p.get("updated", ""), padj=padj, sample=n,
-        areas=[(pl["name"], pl["p"]) for pl in pillars])
+        areas=[(pl["name"], pl["p"]) for pl in pillars], shots=shot_summary(shots) if pool != "GK" else None)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -359,6 +380,7 @@ border-bottom:1px solid {LINE}">{stats}</div>
 <span style="font-size:11.5px; color:{MUTED}">Per 90 · dot filled = P80+, hollow = P30 or less ·
 <b style="color:{a}">↑</b> boosted / <b style="color:{a}">↓</b> understated by team style (hover)</span></div>
 <div class="grid4">{cols}</div></div>
+{_shots_html(m)}
 <div class="grid3" style="padding:28px 0 24px">
 <div><div class="k" style="margin-bottom:12px">Positions</div>{pitch}
 <div style="font-size:11.5px; color:{MUTED}; margin-top:8px; line-height:1.45">{_e(m['pos_note'])} Accent = main
@@ -368,6 +390,46 @@ role. Attacking upwards.</div></div>
 <span style="font-size:11px; color:{MUTED}">similarity 0–100</span></div>{sims}</div></div>
 <div class="rule" style="border-bottom:0; border-top:1px solid {INK}; padding-top:12px; font-size:11.5px;
 color:{MUTED}">Data: FotMob, {_e(m['updated'])} · per 90 unless stated{adj}</div></div>"""
+
+
+def _shots_html(m):
+    sh = m.get("shots")
+    if not sh:
+        return ""
+    a, k = m["accent"], 6.0  # 6 px por metro
+    low = sh["low"]
+    Wp, Hp = 72 * k, (108 - low) * k
+    X = lambda y: (y + 2) * k  # noqa: E731
+    Yp = lambda x: (108 - x) * k  # noqa: E731
+    ln = f'stroke="{INK}" stroke-width="1" fill="none"'
+    pitch = (f'<rect x="{X(0)}" y="{Yp(105)}" width="{68 * k}" height="{(105 - max(low, 52.5)) * k}" {ln}/>'
+             f'<rect x="{X(34 - 20.16)}" y="{Yp(105)}" width="{40.32 * k}" height="{16.5 * k}" {ln}/>'
+             f'<rect x="{X(34 - 9.16)}" y="{Yp(105)}" width="{18.32 * k}" height="{5.5 * k}" {ln}/>'
+             f'<line x1="{X(34 - 3.66)}" y1="{Yp(105.9)}" x2="{X(34 + 3.66)}" y2="{Yp(105.9)}" stroke="{INK}" '
+             f'stroke-width="2.4"/><path d="M {X(34 - 7.3)} {Yp(88.5)} A {9.15 * k} {9.15 * k} 0 0 0 '
+             f'{X(34 + 7.3)} {Yp(88.5)}" {ln}/><circle cx="{X(34)}" cy="{Yp(94)}" r="1.5" fill="{INK}"/>')
+    dots = ""
+    for p in sorted(sh["points"], key=lambda d: d["goal"]):
+        r = 3 + 26 * p["xg"] ** .5
+        fill = a if p["goal"] else "none"
+        cx, cy = X(p["y"]), Yp(p["x"])
+        if p["header"]:
+            dots += (f'<rect x="{cx - r * .75:.1f}" y="{cy - r * .75:.1f}" width="{r * 1.5:.1f}" height="{r * 1.5:.1f}" '
+                     f'transform="rotate(45 {cx:.1f} {cy:.1f})" fill="{fill}" stroke="{INK}" stroke-width="1" '
+                     f'opacity="{1 if p["goal"] else .75}"/>')
+        else:
+            dots += (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{fill}" stroke="{INK}" stroke-width="1" '
+                     f'opacity="{1 if p["goal"] else .75}"/>')
+    rows = "".join(f'<div class="hair" style="display:flex; justify-content:space-between; padding:8px 0; '
+                   f'font-size:13.5px"><span>{_e(l)}</span><span class="bb" style="font-size:22px">{_e(v)}</span>'
+                   f'</div>' for l, v in sh["stats"])
+    return (f'<div class="hair" style="padding:28px 0 26px; border-color:{LINE}">'
+            f'<div class="k" style="margin-bottom:14px">Shot map · non-penalty shots</div>'
+            f'<div style="display:flex; flex-wrap:wrap; gap:44px; align-items:flex-start">'
+            f'<svg viewBox="0 0 {Wp:.0f} {Hp:.0f}" style="flex:1 1 380px; max-width:{Wp:.0f}px" role="img" '
+            f'aria-label="Shot map">{pitch}{dots}</svg>'
+            f'<div style="flex:1 1 240px; min-width:220px">{rows}<div style="font-size:11.5px; color:{MUTED}; '
+            f'margin-top:10px">Size = xG · filled = goal · diamond = header</div></div></div></div>')
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -386,8 +448,11 @@ def png(m, crest_fn, handle):
     perc_h = 0.55 + 0.42 + 0.44 * rows_max
     note_lines = [textwrap.wrap(t, 54) for t in m["notes"]] or [["No strong style effects for his team."]]
     ctx_h = 0.2 + sum(0.34 + 0.2 * (len(x) - 1) for x in note_lines)
-    bottom_h = max(3.65, ctx_h + 0.15, 0.25 + 0.42 * len(m["similar"])) + 0.55
-    H = 0.45 + 2.2 + 0.85 + max(pts_h, glance_h) + 0.3 + perc_h + bottom_h + 0.5
+    bottom_h = max(3.9, ctx_h + 0.5, 0.25 + 0.42 * len(m["similar"])) + 0.55
+    shm = m.get("shots")
+    shot_w = 5.2
+    shot_h = (0.55 + (108 - shm["low"]) / (72 / shot_w) + 0.35) if shm else 0
+    H = 0.45 + 2.2 + 0.85 + max(pts_h, glance_h) + 0.3 + perc_h + shot_h + bottom_h + 0.5
     fig = plt.figure(figsize=(W, H), facecolor=PAPER)
     X = lambda x: x / W  # noqa: E731
     Y = lambda y: 1 - y / H  # noqa: E731
@@ -508,6 +573,32 @@ def png(m, crest_fn, handle):
             hline(yy, x0, x0 + gw, HAIR)
     y += perc_h
     hline(y - 0.15)
+    if shm:
+        kick(L, y + 0.25, "Shot map · non-penalty shots")
+        ph_ = (108 - shm["low"]) / (72 / shot_w)
+        sax = fig.add_axes([X(L), Y(y + 0.45 + ph_), shot_w / W, ph_ / H])
+        C._half_pitch(sax)
+        sax.set_ylim(shm["low"], 108)
+        for hd, mk in ((False, "o"), (True, "D")):
+            d = [q for q in shm["points"] if q["header"] == hd]
+            for gl in (False, True):
+                dd = [q for q in d if q["goal"] == gl]
+                if not dd:
+                    continue
+                sz = [(30 + 800 * min(q["xg"], 1)) * (0.7 if hd else 1) for q in dd]
+                sax.scatter([q["y"] for q in dd], [q["x"] for q in dd], s=sz, marker=mk,
+                            facecolor=a if gl else "none", edgecolor=INK, lw=0.9, alpha=1 if gl else 0.75,
+                            zorder=4 if gl else 3)
+        sx_ = L + shot_w + 0.6
+        yy = y + 0.45
+        for lab, val in shm["stats"]:
+            yy += 0.36
+            fig.text(X(sx_), Y(yy), lab, fontsize=10, color=INK)
+            fig.text(X(R), Y(yy), val, fontsize=18, fontfamily=BB, color=INK, ha="right")
+            hline(yy + 0.12, sx_, R, HAIR)
+        fig.text(X(sx_), Y(yy + 0.42), "Size = xG · filled = goal · diamond = header", fontsize=8, color=MUTED)
+        y += shot_h
+        hline(y - 0.15)
     # posiciones (campo de líneas)
     y += 0.25
     kick(L, y, "Positions")
@@ -530,7 +621,8 @@ def png(m, crest_fn, handle):
                             zorder=3))
         ax.text(x, yp, f"{s:.0%}", ha="center", va="center", fontsize=6.8, fontweight="bold",
                 color="white" if big else INK, zorder=4)
-    fig.text(X(L), Y(y + ph + 0.4), f"{m['pos_note']} Accent = main role.", fontsize=7.5, color=MUTED)
+    for j, ln_ in enumerate(textwrap.wrap(f"{m['pos_note']} Accent = main role.", 38)):
+        fig.text(X(L), Y(y + ph + 0.42 + 0.16 * j), ln_, fontsize=7.5, color=MUTED)
     # contexto
     cx = L + 2.7
     cw_ = 3.75
