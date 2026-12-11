@@ -144,8 +144,12 @@ def run(crest, known_fn=dict, club_colors=None, handle_default="@ddelgadom89"):
         st.stop()
     an = wy.analyze(pdf, pool, labels)
     league = league_sel[0] if len(league_sel) == 1 else "CSV"
-    league_name = re.sub(r"\s*\d{2}[-/]\d{2}\s*$", "", league).strip() or league
-    season = pdf["season"].iloc[0]
+    _strip = lambda l: re.sub(r"\s*(\d{4}([-/]\d{2,4})?|\d{2}[-/]\d{2})\s*$", "", str(l)).strip() or str(l)  # noqa
+    names = list(dict.fromkeys(_strip(l) for l in league_sel))
+    league_name = " + ".join(names) if len(names) <= 3 else f"{len(names)} leagues"
+    seasons = pdf["season"].dropna().astype(str).unique()
+    season = seasons[0] if len(names) == 1 and len(seasons) == 1 else ""
+    C.MODE["scope"], C.MODE["season"] = league_name, season
     age_on = (amin, amax) != (15, 40)
     view = pdf[pdf["age"].between(amin, amax + 0.999)] if age_on else pdf
     age_txt = f" · ages {amin}–{amax}" if age_on else ""

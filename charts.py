@@ -113,7 +113,12 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     # franja superior fina con los colores del club
     fig.add_artist(Rectangle((0, Y(0.05)), 0.5, 0.05 / H, color=c1))
     fig.add_artist(Rectangle((0.5, Y(0.05)), 0.5, 0.05 / H, color=c2))
-    fig.text(0.07, Y(0.42), f"SCOUTING REPORT · {p['league']} {p['season']}".upper().strip(), fontsize=7.5,
+    if MODE["csv"]:  # en modo CSV la muestra puede mezclar ligas
+        lg, seas = MODE.get("scope") or p["league"], MODE.get("season", p["season"])
+    else:
+        lg, seas = p["league"], p["season"]
+    seas = "" if not seas or str(seas) in str(lg) else seas
+    fig.text(0.07, Y(0.42), f"SCOUTING REPORT · {lg} {seas}".upper().strip(), fontsize=7.5,
              fontweight="bold", color=GREY)
     fig.text(0.93, Y(0.42), handle.upper(), fontsize=7.5, fontweight="bold", color=GREY, ha="right")
     hline(0.52, c=INK, lw=0.9)
@@ -200,7 +205,7 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     for t in (0, 50, 100):
         xx = bx0 + (bx1 - bx0) * t / 100
         fig.text(xx, Y(y + 0.15), str(t), fontsize=8, color=GREY, ha="center")
-    cap = (f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the CSV ({p['league']}). Accent = top 10%." if MODE["csv"]
+    cap = (f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the CSV ({lg}). Accent = top 10%." if MODE["csv"]
            else f"Percentile vs {n_pool} {D.POOL_SHORT[pool]} in the {p['league']} (min. {minmin} mins). "
                 f"Accent = top 10%.")
     fig.text(0.935, Y(y + 0.47), cap, fontsize=8.5, color=GREY, ha="right")
@@ -210,7 +215,8 @@ def report(p, an, pool_df, sims, n_sim_keys, sim_scope, pool, minmin, c1, c2, he
     y += 0.3
     hline(y)
     y += 0.55
-    fig.text(0.07, Y(y), f"{SC} ranking · {p['league']}".upper(), fontsize=22, fontfamily=TITLE_FONT, color=INK)
+    fig.text(0.07, Y(y), f"{SC} ranking · {lg}".upper(), fontsize=22 if len(lg) <= 32 else 18, fontfamily=TITLE_FONT,
+             color=INK)
     y += 0.3
     fig.text(0.07, Y(y), (f"{D.POOL_LABEL[pool]} in the CSV. Score = mean percentile by pillar, weighted by position."
                           if MODE["csv"] else f"{D.POOL_LABEL[pool]}, min. {minmin} mins. 50 = position average."),
@@ -393,7 +399,8 @@ def role_ranking(rs, df, meta, pool, league, minmin, handle, crest, league_logo,
     H = 2.95 + 0.42 * len(lines) + 0.75 + 0.6 * len(r) + 1.0
     fig = plt.figure(figsize=(W, H), facecolor=LP)
     Y = lambda y: 1 - y / H  # noqa: E731
-    season = df["season"].dropna().iloc[0] if df["season"].notna().any() else ""
+    season = (MODE.get("season", "") if MODE["csv"] else
+              (df["season"].dropna().iloc[0] if df["season"].notna().any() else ""))
     hl = lambda y, x0=0.05, x1=0.95, c=LLINE, lw=0.8: fig.add_artist(  # noqa: E731
         plt.Line2D([x0, x1], [Y(y), Y(y)], color=c, lw=lw))
 
@@ -497,7 +504,8 @@ def quadrant(rs, df, meta, pool, league, minmin, handle, crest, highlight=(), n=
     W, H = 10, 11.2
     fig = plt.figure(figsize=(W, H), facecolor=LP)
     Y = lambda y: 1 - y / H  # noqa: E731
-    season = df["season"].dropna().iloc[0] if df["season"].notna().any() else ""
+    season = (MODE.get("season", "") if MODE["csv"] else
+              (df["season"].dropna().iloc[0] if df["season"].notna().any() else ""))
     fig.text(0.05, Y(0.42), f"{meta['title']} · {league} {season}".upper(), fontsize=7.5, fontweight="bold",
              color=LGREY)
     fig.text(0.95, Y(0.42), handle.upper(), fontsize=7.5, fontweight="bold", color=LGREY, ha="right")
