@@ -581,6 +581,7 @@ def _short(name):
 
 def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle, crest, highlight=(),
                    pool="", young=21, max_labels=24):
+    BG, PANEL, TXT, MUTED, TEAL, ORANGE = LP, "#FFFFFF", LINK, LGREY, LACC, LINK  # estilo minimalista claro
     plt.rcParams.update({"font.family": "DejaVu Sans"})
     d = view[[xk, yk, "player", "team_id", "age"]].dropna(subset=[xk, yk]).copy()
     P = pool_df[[xk, yk]].dropna()
@@ -609,13 +610,13 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
     # caja "top fifth for both"
     x1, y1 = xmax + px * 1.3, ymax + py * 1.3
     ax.add_patch(FancyBboxPatch((qx, qy), x1 - qx, y1 - qy, boxstyle="round,pad=0,rounding_size=0.01",
-                                fc="#0F2D2C", ec=TEAL, lw=1, ls="--", zorder=0, mutation_aspect=(ymax - ymin) / (xmax - xmin + 1e-9)))
+                                fc="#F1EFE8", ec=TEAL, lw=1, ls="--", zorder=0, mutation_aspect=(ymax - ymin) / (xmax - xmin + 1e-9)))
     ax.text(x1 - px * 0.15, y1 - py * 0.2, f"{D.LABEL[xk]} + {ly}".upper(), ha="right", va="top", fontsize=7.5,
             fontweight="bold", color=BG, bbox=dict(boxstyle="round,pad=0.35", fc=TEAL, ec="none"), zorder=3)
     ax.text(x1 - px * 0.15, y1 - py * 0.85, f"Top fifth for both: {len(top)} of {len(d)}", ha="right", va="top",
             fontsize=8, color=MUTED, zorder=3)
-    ax.axvline(ax_avg, color="#56607A", ls=":", lw=1, zorder=1)
-    ax.axhline(ay_avg, color="#56607A", ls=":", lw=1, zorder=1)
+    ax.axvline(ax_avg, color="#9A9DA3", ls=":", lw=1, zorder=1)
+    ax.axhline(ay_avg, color="#9A9DA3", ls=":", lw=1, zorder=1)
     af = ".0f" if _is_pctkey(xk) else ".2f"
     ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:{af}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
     ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:{'.0f' if _is_pctkey(yk) else '.2f'}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
@@ -661,14 +662,14 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
             oi = OffsetImage(np.asarray(img), zoom=(0.24 * 72 / img.size[1]) * sc, alpha=1 if on else 0.5)
             ax.add_artist(AnnotationBbox(oi, (x, y), frameon=False, zorder=5 if on else 3))
         else:
-            ax.plot(x, y, "o", ms=6 * sc, color=TEAL if hl else "#9AA6C0", alpha=1 if on else 0.45, zorder=4)
+            ax.plot(x, y, "o", ms=6 * sc, color=TEAL if hl else "#B5B7BB", alpha=1 if on else 0.45, zorder=4)
         if hl or u in (bx, by):
             ax.plot(x, y, "o", ms=17, mfc="none", mec=TEAL if hl else ORANGE, mew=1.6, zorder=6)
         if on:
             tx, ty, ha = labels[u]
             yg = pd.notna(r["age"]) and r["age"] <= young
             ax.text(tx, ty, _short(r["player"]), fontsize=7.3, va="center", ha=ha, fontweight="bold",
-                    color=TEAL if hl else (ORANGE if yg else TXT), zorder=7)
+                    color=TEAL if hl else ("#1F4BB8" if yg else TXT), zorder=7)
     # llamadas "most X / most Y" (caja con título naranja)
     def frac(u):
         return (d.loc[u, xk] - xr[0]) / sx, (d.loc[u, yk] - yr[0]) / sy
@@ -713,7 +714,7 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
                 (f"with percentile {r[other]:.0f} in {oth}" if _is_pctkey(other) else
                  f"with {vfmt(other, r[other])} {oth}" + ("" if other in D.SHARE else " per 90")),
                 transform=ax.transAxes, fontsize=7.5, color=MUTED, va="bottom", zorder=10)
-    young_note = f" Orange name: {young} or under." if d["age"].notna().any() else ""
+    young_note = f" Blue name: {young} or under." if d["age"].notna().any() else ""
     fig.text(0.05, 0.03, f"Dotted lines: average of all {len(P)} players in the sample.{young_note} "
              f"Shaded box: top fifth for both measures.", fontsize=7.5, color=MUTED)
     fig.text(0.05, 0.014, f"Data: {MODE['source']} · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
@@ -725,6 +726,7 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
 # 5. Solapamiento de 3 métricas (top quarter) — diagrama de Venn
 # ============================================================================
 def venn(view, pct_all, keys, league, season, minmin, handle, crest, pool, q=75):
+    BG, PANEL, TXT, MUTED, TEAL, ORANGE = LP, "#FFFFFF", LINK, LGREY, LACC, LINK  # estilo minimalista claro
     plt.rcParams.update({"font.family": "DejaVu Sans"})
     pct = pct_all.loc[view.index, keys]
     sets = [set(pct.index[pct[k] >= q]) for k in keys]
@@ -752,7 +754,7 @@ def venn(view, pct_all, keys, league, season, minmin, handle, crest, pool, q=75)
     R = 1.62
     cs = [(-0.95, 0.55), (0.95, 0.55), (0, -1.1)]
     for c in cs:
-        ax.add_patch(Circle(c, R, fc="#1A2338", ec="#3A4766", lw=1.2, alpha=0.75, zorder=1))
+        ax.add_patch(Circle(c, R, fc="none", ec=LINK, lw=1, zorder=3))
     # centro resaltado: intersección de los tres círculos
     xs, ys = np.meshgrid(np.linspace(-1.5, 1.5, 900), np.linspace(-1.5, 1.5, 900))
     inside = np.ones_like(xs, bool)
@@ -800,7 +802,7 @@ def venn(view, pct_all, keys, league, season, minmin, handle, crest, pool, q=75)
                 ax.add_artist(AnnotationBbox(OffsetImage(np.asarray(img), zoom=0.2 * 72 / img.size[1]),
                                              (x, y + 0.1), frameon=False, zorder=6))
             else:
-                ax.add_patch(Circle((x, y + 0.1), 0.06, color=BG if reg == "ABC" else "#9AA6C0", zorder=6))
+                ax.add_patch(Circle((x, y + 0.1), 0.06, color=BG if reg == "ABC" else "#B5B7BB", zorder=6))
             ax.text(x, y - 0.1, _short(view.loc[u, "player"]), ha="center", va="top", fontsize=7.3,
                     fontweight="bold", color=BG if reg == "ABC" else TXT, zorder=7)
         if len(us) > cap:
