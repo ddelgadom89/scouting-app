@@ -1164,3 +1164,93 @@ def ficha_png(p, an, pool, league, minmin, ps, flags, notes, share_keys, share_p
                                 f"team style. Made with Python & matplotlib."), fontsize=7, color=FX_MUTED)
     fig.text(X(R), Y(H - 0.2), handle, fontsize=9, fontweight="bold", color=FX_INK, ha="right")
     return _png(fig, FX_BG)
+
+
+# ============================================================================
+# Mapa de tiros (media cancha, portería arriba) — estilo minimalista
+# ============================================================================
+def _half_pitch(ax, ink="#14161A", lw=0.9):
+    L, Wd = 105, 68
+    ax.set_xlim(-2, Wd + 2)
+    ax.set_ylim(L / 2 - 1, L + 3)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    kw = dict(color=ink, lw=lw, solid_capstyle="butt")
+    ax.plot([0, Wd, Wd, 0, 0], [L / 2, L / 2, L, L, L / 2], **kw)
+    ax.plot([34 - 20.16, 34 - 20.16, 34 + 20.16, 34 + 20.16], [L, L - 16.5, L - 16.5, L], **kw)
+    ax.plot([34 - 9.16, 34 - 9.16, 34 + 9.16, 34 + 9.16], [L, L - 5.5, L - 5.5, L], **kw)
+    ax.plot([34 - 3.66, 34 + 3.66], [L + 0.9, L + 0.9], color=ink, lw=lw * 2.4)
+    t = np.linspace(np.pi + 0.93, 2 * np.pi - 0.93, 40)
+    ax.plot(34 + 9.15 * np.cos(t), (L - 11) + 9.15 * np.sin(t), **kw)
+    t = np.linspace(0, np.pi, 60)
+    ax.plot(34 + 9.15 * np.cos(t), L / 2 + 9.15 * np.sin(t), **kw)
+    ax.scatter([34], [L - 11], s=6, color=ink, zorder=3)
+
+
+def shot_map(sh, title, subtitle, handle, crest_img=None, accent="#C8102E", kicker="SHOT MAP"):
+    """sh: tiros (sin penaltis ni goles en propia) de un jugador o equipo."""
+    plt.rcParams.update({"font.family": "DejaVu Sans"})
+    PAPER, INK, GREY, LINE = "#FAFAF7", "#14161A", "#5C5F66", "#DCDCD5"
+    sh = sh[~sh["penalty"]] if "penalty" in sh else sh
+    low = max(52.5, min(66.0, (sh["x"].min() - 3) if len(sh) else 66.0))  # recorte: solo la zona con tiros
+    W = 8.0
+    pitch_h = (108 - low) / (72 / (0.88 * W))  # alto del campo en pulgadas con aspecto 1:1
+    H = 2.85 + pitch_h + 0.95
+    fig = plt.figure(figsize=(W, H), facecolor=PAPER)
+    Y = lambda y: 1 - y / H  # noqa: E731
+    hl = lambda y, c=LINE, lw=0.8: fig.add_artist(plt.Line2D([0.06, 0.94], [Y(y), Y(y)], color=c, lw=lw))  # noqa
+    fig.text(0.06, Y(0.4), kicker.upper(), fontsize=7.5, fontweight="bold", color=GREY)
+    fig.text(0.94, Y(0.4), handle.upper(), fontsize=7.5, fontweight="bold", color=GREY, ha="right")
+    hl(0.5, INK, 0.9)
+    if crest_img is not None:
+        _img(fig, crest_img, 0.9, Y(1.05), 0.7, 0.7, W, H)
+    fig.text(0.06, Y(1.18), title.upper(), fontsize=34 if len(title) <= 22 else 27, fontfamily=TITLE_FONT, color=INK)
+    fig.text(0.06, Y(1.48), subtitle, fontsize=9, color=GREY)
+    n = len(sh)
+    goals = int(sh["goal"].sum())
+    xg = sh["xg"].sum()
+    dist = np.sqrt((105 - sh["x"]) ** 2 + (sh["y"] - 34) ** 2).mean() if n else np.nan
+    stats = [(str(n), "SHOTS"), (str(goals), "GOALS"), (f"{xg:.1f}", "NP XG"),
+             (f"{xg / n:.2f}" if n else "–", "XG / SHOT"), (f"{dist:.0f} m" if n else "–", "AVG DISTANCE"),
+             (str(int(sh["header"].sum())), "HEADERS"), (str(int(sh["set_piece"].sum())), "SET PIECES")]
+    hl(1.75)
+    hl(2.45)
+    cw = 0.88 / len(stats)
+    for i, (v, l) in enumerate(stats):
+        x = 0.06 + i * cw
+        fig.add_artist(plt.Line2D([x, x], [Y(1.75), Y(2.45)], color=LINE, lw=0.8))
+        fig.text(x + 0.012, Y(2.15), v, fontsize=20, fontfamily=TITLE_FONT, color=INK)
+        fig.text(x + 0.012, Y(2.33), l, fontsize=6, fontweight="bold", color=GREY)
+    ax = fig.add_axes([0.06, 0.85 / H, 0.88, pitch_h / H])
+    _half_pitch(ax)
+    ax.set_ylim(low, 108)
+    for header, mk in ((False, "o"), (True, "D")):
+        d = sh[sh["header"] == header]
+        if d.empty:
+            continue
+        sz = 30 + 900 * d["xg"].fillna(0.02).clip(0, 1)
+        if header:
+            sz = sz * 0.7
+        g = d["goal"]
+        ax.scatter(d.loc[~g, "y"], d.loc[~g, "x"], s=sz[~g], marker=mk, facecolor="none", edgecolor=INK, lw=0.9,
+                   alpha=0.75, zorder=3)
+        ax.scatter(d.loc[g, "y"], d.loc[g, "x"], s=sz[g], marker=mk, facecolor=accent, edgecolor=INK, lw=0.9,
+                   zorder=4)
+    # leyenda
+    ly = 0.6 / H
+    fig.text(0.06, ly, "Size = xG", fontsize=7.5, color=GREY, va="center")
+    lx = [0.17, 0.27, 0.36]
+    ov = fig.add_axes([0, 0, 1, 1], facecolor="none")
+    ov.set_xlim(0, 1)
+    ov.set_ylim(0, 1)
+    ov.axis("off")
+    ov.scatter([lx[0]], [ly], s=60, facecolor=accent, edgecolor=INK, lw=0.9)
+    fig.text(lx[0] + 0.015, ly, "Goal", fontsize=7.5, color=GREY, va="center")
+    ov.scatter([lx[1]], [ly], s=60, facecolor="none", edgecolor=INK, lw=0.9)
+    fig.text(lx[1] + 0.015, ly, "No goal", fontsize=7.5, color=GREY, va="center")
+    ov.scatter([lx[2]], [ly], s=40, marker="D", facecolor="none", edgecolor=INK, lw=0.9)
+    fig.text(lx[2] + 0.015, ly, "Header", fontsize=7.5, color=GREY, va="center")
+    hl(H - 0.42, INK, 0.9)
+    fig.text(0.06, Y(H - 0.22), "Penalties and own goals excluded · Data: FotMob shot map", fontsize=7, color=GREY)
+    fig.text(0.94, Y(H - 0.22), handle, fontsize=8, fontweight="bold", color=INK, ha="right")
+    return _png(fig, PAPER)

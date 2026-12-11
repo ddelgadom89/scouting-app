@@ -222,6 +222,20 @@ with tabF:
                          type="primary")
     st.markdown(SH.html(model), unsafe_allow_html=True)
     st.write("")
+    shots_lg = D.load_shots(league)
+    if pool != "GK" and shots_lg is not None:
+        mysh = shots_lg[shots_lg["player_id"] == int(p["player_id"])]
+        if len(mysh):
+            with st.expander("Mapa de tiros", expanded=True):
+                np_n = int((~mysh["penalty"]).sum())
+                spng = C.shot_map(mysh, p["player"], f"{p['team']} · {league} {p.get('season', '')} · {np_n} "
+                                  f"non-penalty shots in {int(p['matches'])} games", handle,
+                                  crest(p["team_id"]), model["accent"], kicker=f"Shot map · {league}")
+                m1, m2 = st.columns([1.4, 1])
+                m1.image(spng, width="stretch")
+                m2.download_button("⬇ Descargar mapa de tiros (PNG)", spng,
+                                   f"{p['player'].replace(' ', '_')}_tiros.png", "image/png")
+                m2.caption("Tamaño = xG del tiro · relleno = gol · rombo = cabeza. Sin penaltis ni goles en propia.")
     if share_keys:
         with st.expander("Share of team output"):
             rows = "".join(F.bar_row(D.LABEL[k].replace(" share", ""), share_pct.loc[uid, k],
@@ -378,6 +392,22 @@ with tabT:
         if mc:
             st.markdown(mc, unsafe_allow_html=True)
 
+    shots_lg = D.load_shots(league)
+    if shots_lg is not None and tid is not None:
+        st.subheader("Mapa de tiros del equipo")
+        acc = SH._accent(*club_colors(crest(tid)))
+        nm = fm_team or team_col
+        s1, s2 = st.columns(2)
+        for col, sel, lab in ((s1, shots_lg["team_id"] == tid, "Shots for"),
+                              (s2, shots_lg["opp_id"] == tid, "Shots against")):
+            d = shots_lg[sel]
+            if len(d):
+                img = C.shot_map(d, f"{nm} · {lab}", f"{league} · {d['match_id'].nunique()} games · "
+                                 f"{int((~d['penalty']).sum())} non-penalty shots", handle, crest(tid), acc,
+                                 kicker=f"Team shot map · {league}")
+                col.image(img, width="stretch")
+                col.download_button(f"⬇ {lab} (PNG)", img, f"{nm}_{lab}.png".replace(" ", "_"), "image/png",
+                                    key=f"dl_{lab}")
     st.subheader(f"Jugadores que encajan · {D.POOL_LABEL[pool]}")
     a1, a2, a3 = st.columns([1.2, 1.2, 1])
     with a1:

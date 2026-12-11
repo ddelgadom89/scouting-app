@@ -596,6 +596,36 @@ ROLE_PRESETS = {
 }
 
 
+def load_shots(league):
+    """Tiros de la liga (mapa de tiros de FotMob) con coordenadas; None si el repo aún no las tiene.
+    Añade opp_id (el rival en ese partido) y escala a un campo de 105 x 68."""
+    cfg = LEAGUES.get(league, {})
+    if not cfg.get("lineups"):
+        return None
+    sh = _read(f"{cfg['lineups']}/shots.csv")
+    if sh is None or "x" not in sh or "league" not in sh:
+        return None
+    sh = sh[(sh["league"] == cfg["lkey"]) & sh["player_id"].notna() & sh["x"].notna()].copy()
+    if sh.empty:
+        return None
+    sh = sh[~sh["own_goal"].astype(str).str.lower().isin(["true", "1"])]
+    for c in ("x", "y", "xg", "xgot"):
+        if c in sh:
+            sh[c] = pd.to_numeric(sh[c], errors="coerce")
+    if sh["x"].max() <= 100.5 and sh["y"].max() <= 100.5 and sh["y"].max() > 68.5:  # escala 0–100
+        sh["x"], sh["y"] = sh["x"] * 1.05, sh["y"] * 0.68
+    sh["player_id"] = sh["player_id"].astype(int)
+    teams = sh.groupby("match_id")["team_id"].agg(lambda s: list(set(s.dropna())))
+    sh["opp_id"] = [next((t for t in teams.get(m, []) if t != tid), np.nan) for m, tid in zip(sh["match_id"],
+                                                                                           sh["team_id"])]
+    sh["goal"] = sh["event"].str.lower().eq("goal")
+    sh["header"] = sh["shot_type"].str.lower().str.contains("head")
+    sit = sh["situation"].str.lower()
+    sh["penalty"] = sit.eq("penalty")
+    sh["set_piece"] = sit.isin(["fromcorner", "setpiece", "freekick", "throwinsetpiece"])
+    return sh
+
+
 def role_pct(pool_df, pool, an=None):
     """Percentiles del análisis + los del mapa de tiros (cabeza y balón parado) si el repo los tiene."""
     an = an or analyze(pool_df, pool)
