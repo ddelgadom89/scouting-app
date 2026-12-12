@@ -269,3 +269,102 @@ def needs_card(active, pool, team):
     return (f'<div class="fx-card"><div class="fx-title">WHAT THEY ASK OF {D.POOL_SHORT[pool].upper()}</div>{rows}'
             f'<div class="fx-note">Weight = how far above the league median the team is in that trait. '
             f'Only traits above the median count.</div></div>')
+
+
+# ---------------------------------------------------------------------------
+# Al revés: para un jugador, ¿en qué equipos encaja mejor? (estilo + formación)
+NEAR = {"W": {"AM", "FB"}, "AM": {"W", "CM"}, "CM": {"DM", "AM"}, "DM": {"CM", "CB"},
+        "FB": {"W", "CB"}, "CB": {"DM", "FB"}, "ST": {"AM", "W"}, "GK": set()}
+ROLE_ES = {"GK": "portero", "CB": "central", "FB": "lateral / carrilero", "DM": "pivote", "CM": "interior",
+           "AM": "mediapunta", "W": "extremo", "ST": "delantero"}
+
+
+def formation_roles(form):
+    """'4-2-3-1' -> {'GK','CB','FB','DM','CM','AM','W','ST'} (papeles que existen en ese dibujo)."""
+    try:
+        ln = [int(x) for x in str(form).split("-")]
+    except ValueError:
+        return None
+    if len(ln) < 3:
+        return None
+    back, mids, st_ = ln[0], ln[1:-1], ln[-1]
+    roles = {"GK", "CB", "FB", "ST"}
+    for i, n in enumerate(mids):
+        deep = i == 0
+        if deep:
+            roles |= {1: {"DM"}, 2: {"DM", "CM"}, 3: {"DM", "CM"}, 4: {"CM", "W"} if back >= 4 else {"CM", "DM"},
+                      5: {"CM", "DM"}}.get(n, {"CM"})
+        else:
+            roles |= {1: {"AM"}, 2: {"AM"}, 3: {"AM", "W"}, 4: {"W", "CM"}}.get(n, {"AM"})
+    if st_ >= 3:
+        roles.add("W")
+    return roles
+
+
+def formation_fit(role, form):
+    rs = formation_roles(form)
+    if not rs or role not in NEAR:
+        return 60.0, "sin dato"
+    if role in rs:
+        return 100.0, f"usa {ROLE_ES[role]}"
+    if NEAR[role] & rs:
+        return 65.0, f"sin {ROLE_ES[role]} puro"
+    return 25.0, f"sin {ROLE_ES[role]}"
+
+
+def player_fit(p, ppct, pool, df, styles, leagues, needs=False, w_form=0.3, w_lvl=0.2):
+    """p: fila del jugador; ppct: sus percentiles (Series métrica -> P en su liga y posición)."""
+    s_own = D.LEAGUE_STRENGTH.get(p["league"], 0.6)
+    teams_all = df.groupby(["league", "team"]).agg(team_id=("team_id", "first"), formation=("formation", "first"))
+    rows = []
+    for lg in leagues:
+        sty = styles.get(lg)
+        src = "CSV"
+        if sty is None:
+            sty, src = fotmob_style(lg), "FotMob"
+        if sty is None or lg not in teams_all.index.get_level_values(0):
+            continue
+        tl = teams_all.loc[lg]
+        for col in sty.columns:
+            fm = S.match_team(col, tl.index)
+            if fm is None:
+                continue
+            active = team_needs(sty, col, pool, needs)
+            tot, fit, why = 0.0, 0.0, []
+            for name, _, w, metrics in active:
+                ks = {k: v for k, v in metrics.items() if k in ppct and pd.notna(ppct[k])}
+                if not ks:
+                    continue
+                sc = sum(ppct[k] * v for k, v in ks.items()) / sum(ks.values())
+                fit += w * sc
+                tot += w
+                why.append((w * sc, f"{DIM_ES.get(name, name)} P{sc:.0f}"))
+            style_fit = fit / tot if tot else 50.0
+            form = tl.loc[fm, "formation"]
+            ffit, fnote = formation_fit(p.get("role"), form)
+            adj = p["_zr"] + 10 * D.LEVEL_K * (s_own - D.LEAGUE_STRENGTH.get(lg, 0.6))
+            real = float(np.clip(100 - 3 * abs(adj - 55), 0, 100))  # 55 = titular sólido en esa liga
+            rows.append(dict(team=fm, league=lg, team_id=tl.loc[fm, "team_id"],
+                             formation=form if isinstance(form, str) else "–",
+                             score=(1 - w_form - w_lvl) * style_fit + w_form * ffit + w_lvl * real,
+                             style=style_fit, form_fit=ffit, form_note=fnote, level=float(adj), real=real,
+                             why=" · ".join(t for _, t in sorted(why, reverse=True)[:3]), src=src,
+                             current=(lg == p["league"] and fm == p["team"])))
+    return pd.DataFrame(rows).sort_values(["score", "style"], ascending=False) if rows else pd.DataFrame()
+
+
+def fit_cards(top, crest_url):
+    out = ""
+    for i, r in enumerate(top.itertuples(), 1):
+        out += (f'<div style="flex:1 1 230px; border-top:2px solid {INK}; padding:12px 2px 4px">'
+                f'<div style="display:flex; align-items:center; gap:10px">'
+                f'<span style="font-family:\'Bebas Neue\',sans-serif; font-size:30px; color:#C8102E">{i:02d}</span>'
+                f'<img src="{crest_url(r.team_id)}" style="width:30px; height:30px; object-fit:contain">'
+                f'<div><div style="font-weight:700; font-size:15px; color:{INK}">{html.escape(r.team)}</div>'
+                f'<div style="font-size:12px; color:#5C5F66">{html.escape(r.league)} · {html.escape(r.formation)}</div>'
+                f'</div><span style="margin-left:auto; font-family:\'Bebas Neue\',sans-serif; font-size:34px; '
+                f'color:{INK}">{r.score:.0f}</span></div>'
+                f'<div style="font-size:12.5px; color:#3A3D44; margin-top:8px; line-height:1.45">'
+                f'{html.escape(r.why or "No marked style traits for this position")}<br>'
+                f'<span style="color:#5C5F66">Formation: {html.escape(r.form_note)}</span></div></div>')
+    return f'<div style="display:flex; flex-wrap:wrap; gap:26px; margin:6px 0 16px">{out}</div>'

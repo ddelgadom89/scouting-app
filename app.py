@@ -177,7 +177,7 @@ if est > 0.5:
     st.info(f"Las posiciones de {league} están estimadas a partir de las estadísticas hasta que el repo "
             f"tenga `data/positions.csv` (workflow «FotMob posiciones»).")
 
-tab1, tabF, tab2, tab3, tabT = st.tabs(["Informe", "Ficha", "Rol y cuadrante", "Tabla", "Equipos"])
+tab1, tabF, tabE, tab2, tab3, tabT = st.tabs(["Informe", "Ficha", "Encaje", "Rol y cuadrante", "Tabla", "Equipos"])
 
 # --- Informe ----------------------------------------------------------------
 with tab1:
@@ -253,6 +253,56 @@ with tabF:
         st.caption(f"No encuentro a {p['team']} en el CSV de estilo.")
 
 # --- Rol y cuadrante -----------------------------------------------------------
+with tabE:
+    st.subheader(f"¿En qué equipo encaja mejor {p['player']}?")
+    st.caption("Score = encaje con el estilo del equipo (lo que ese estilo pide a su posición, como en la pestaña "
+               "Equipos) + encaje con su formación habitual (si usa su papel) + nivel (si sería titular allí). "
+               "Estilo: tu CSV si lo has subido para esa liga, si no el aproximado de FotMob.")
+    e1, e2, e3, e4 = st.columns([1.3, 1.1, 0.8, 0.8])
+    scope_e = e1.radio("Buscar en", ["Su liga", "Top 5", "Resto de ligas", "Todas"], horizontal=True, key="fit_scope")
+    crit_e = e2.radio("Criterio", ["Su estilo", "Estilo + carencias"], horizontal=True, key="fit_crit",
+                      help="Carencias: suma lo que le falta al equipo (gol, creación o defensa) si está en la mitad baja.")
+    w_form = e3.slider("Peso formación", 0, 50, 25, step=5, key="fit_wf") / 100
+    w_lvl = e4.slider("Peso nivel", 0, 50, 20, step=5, key="fit_wl",
+                      help="Premia los equipos de ligas donde su nivel sería el de un titular sólido: ni muy por "
+                           "debajo (no le daría) ni muy por encima (se le queda pequeño).") / 100
+    all_lg = sorted(df["league"].unique())
+    big5 = set(D.BIG5)
+    lgs_e = ([league] if scope_e == "Su liga" else [l for l in all_lg if l in big5] if scope_e == "Top 5"
+             else [l for l in all_lg if l not in big5] if scope_e == "Resto de ligas" else all_lg)
+    ppct = D.role_pct(pdf, pool, an).loc[uid].copy()
+    if pd.notna(p.get("height")):
+        ppct["height"] = pdf["height"].rank(pct=True)[uid] * 100
+    pe = p.copy()
+    pe["_zr"] = an["zr"][uid]
+    with st.spinner("Comparando con todos los equipos…"):
+        fit = T.player_fit(pe, ppct, pool, df, styles, lgs_e, needs=crit_e != "Su estilo", w_form=w_form,
+                           w_lvl=w_lvl)
+    if fit.empty:
+        st.info("No hay datos de estilo de equipos para esas ligas.")
+    else:
+        cur = fit[fit["current"]]
+        if len(cur):
+            pos_cur = int((fit["score"] > cur["score"].iloc[0]).sum()) + 1
+            st.caption(f"Su equipo actual, {p['team']}, sale {pos_cur}º de {len(fit)} (score {cur['score'].iloc[0]:.0f}).")
+        st.markdown(T.fit_cards(fit[~fit["current"]].head(3), F.crest_url), unsafe_allow_html=True)
+        tbl_e = fit.head(25).copy()
+        tbl_e["team"] = np.where(tbl_e["current"], tbl_e["team"] + " (actual)", tbl_e["team"])
+        tbl_e = tbl_e[["team", "league", "formation", "score", "style", "form_fit", "level", "why", "src"]]
+        tbl_e[["score", "style", "form_fit"]] = tbl_e[["score", "style", "form_fit"]].round(0)
+        tbl_e["level"] = tbl_e["level"].round(1)
+        st.dataframe(tbl_e, hide_index=True, width="stretch", height=min(60 + 35 * len(tbl_e), 760), column_config={
+            "team": "Equipo", "league": "Liga", "formation": "Formación",
+            "score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d"),
+            "style": st.column_config.NumberColumn("Encaje estilo", format="%d",
+                                                   help="Media de sus percentiles en lo que pide el estilo del equipo"),
+            "form_fit": st.column_config.NumberColumn("Encaje formación", format="%d",
+                                                      help="100 = la formación usa su papel · 65 = uno cercano · 25 = no"),
+            "level": st.column_config.NumberColumn("Nivel allí", format="%.1f",
+                                                   help="Su Z-Rating corregido por la fuerza de esa liga (50 = media "
+                                                        "de la posición allí; 55 ≈ titular sólido)"),
+            "why": "Por qué encaja", "src": "Estilo"})
+
 with tab2:
     rpct = D.role_pct(pdf, pool, an)
     presets = [sp for sp in D.ROLE_PRESETS.get(pool, [D.ROLES[pool]]) if D.preset_ok(sp, rpct)]
