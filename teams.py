@@ -368,3 +368,115 @@ def fit_cards(top, crest_url):
                 f'{html.escape(r.why or "No marked style traits for this position")}<br>'
                 f'<span style="color:#5C5F66">Formation: {html.escape(r.form_note)}</span></div></div>')
     return f'<div style="display:flex; flex-wrap:wrap; gap:26px; margin:6px 0 16px">{out}</div>'
+
+
+# ---------------------------------------------------------------------------
+# Versión minimalista (misma línea que la ficha): una sola hoja para el equipo
+PAPER, INK2, MUTED2, LINE, HAIR, TRACK = "#FAFAF7", "#3A3D44", "#5C5F66", "#DCDCD5", "#E8E8E2", "#CFCFC7"
+_CSS = f"""<style>
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&display=swap');
+.tm {{background:{PAPER}; color:{INK}; font-family:Inter,system-ui,sans-serif; padding:34px 40px 24px;
+      border:1px solid {LINE}; border-radius:4px;}}
+.tm * {{box-sizing:border-box;}}
+.tm .k {{font-size:11.5px; letter-spacing:.14em; font-weight:600; color:{MUTED2}; text-transform:uppercase;}}
+.tm .bb {{font-family:'Bebas Neue',sans-serif; font-weight:400; line-height:1;}}
+.tm .row {{display:flex; align-items:center; gap:12px; padding:7px 0; border-bottom:1px solid {HAIR}; font-size:13px;}}
+.tm .line {{position:relative; height:12px; flex:1; min-width:60px;}}
+.tm .line .t {{position:absolute; left:0; right:0; top:6px; height:1px; background:{TRACK};}}
+.tm .line .f {{position:absolute; left:0; top:5px; height:3px; background:{INK};}}
+.tm .line .d {{position:absolute; top:2px; width:10px; height:10px; margin-left:-5px; border-radius:50%;
+               border:1.5px solid {INK};}}
+.tm .g2 {{display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:44px;}}
+</style>"""
+
+
+def _rank_row(label, r, n, accent, value="", avg=""):
+    pos = (n - r) / max(n - 1, 1) * 100
+    dot = accent if r <= n / 3 else PAPER if r > 2 * n / 3 else INK
+    val = (f'<span style="width:56px; text-align:right; font-weight:700">{html.escape(value)}</span>'
+           f'<span style="width:62px; text-align:right; font-size:11px; color:{MUTED2}">avg {html.escape(avg)}</span>'
+           if value else "")
+    return (f'<div class="row"><span style="width:170px">{html.escape(label)}</span>{val}<div class="line">'
+            f'<div class="t"></div><div class="f" style="width:{pos:.0f}%"></div>'
+            f'<div class="d" style="left:{pos:.0f}%; background:{dot}"></div></div>'
+            f'<span style="width:50px; text-align:right; font-weight:700">{int(r)}º<span style="color:{MUTED2}; '
+            f'font-weight:400">/{n}</span></span></div>')
+
+
+def team_sheet(sty, col, league, logo, source, vals, ranks, fm_team, accent, note=""):
+    n = int(max(sty.shape[1], sty.max().max()))
+    tags = S.tags(sty, col)
+    # estilo agrupado
+    order = sorted(sty.index, key=lambda m: [g for g, _ in S.GROUPS + [("Other", [])]].index(S._group(m)))
+    left, last = "", None
+    for m in order:
+        r = sty.loc[m, col]
+        if pd.isna(r):
+            continue
+        g = S._group(m)
+        if g != last:
+            left += f'<div class="k" style="font-size:10px; margin:16px 0 2px">{g}</div>'
+            last = g
+        left += _rank_row(m, r, n, accent)
+    # fortalezas / carencias (sin métricas de estilo neutras; solo mitad alta / mitad baja)
+    rr = pd.to_numeric(sty[col], errors="coerce").dropna()
+    rr = rr[~rr.index.str.lower().str.contains("opponent|vertical tendency|long-ball share")]
+    top = rr[rr <= n / 2].sort_values().head(4)
+    bot = rr[rr > n / 2].sort_values(ascending=False).head(4)
+    li = lambda s, c: "".join(f'<div class="row" style="justify-content:space-between"><span>{html.escape(m)}</span>'  # noqa
+                              f'<b style="color:{c}">{int(v)}º/{n}</b></div>' for m, v in s.items()) or \
+        f'<div class="row" style="color:{MUTED2}">None stands out</div>'
+    sw = (f'<div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:26px">'
+          f'<div><div class="k" style="margin-bottom:4px">Strengths</div>{li(top, accent)}</div>'
+          f'<div><div class="k" style="margin-bottom:4px">Weaknesses</div>{li(bot, INK)}</div></div>')
+    # métricas FotMob
+    mets = ""
+    if vals is not None and fm_team in vals.index:
+        nn, last = len(vals), None
+        ordm = sorted(TEAM_METRICS, key=lambda x: ["Control", "Attack", "Pressing", "Defence"].index(x[4]))
+        for lab, _, kind, _, grp in ordm:
+            if lab not in vals or pd.isna(vals.loc[fm_team, lab]):
+                continue
+            if grp != last:
+                mets += f'<div class="k" style="font-size:10px; margin:16px 0 2px">{grp}</div>'
+                last = grp
+            v, avg = vals.loc[fm_team, lab], vals[lab].mean()
+            fmt = (lambda x: f"{x:.1f}%") if "%" in lab else (lambda x: f"{x:.0f}") \
+                if kind == "keep" or abs(avg) >= 50 else (lambda x: f"{x:.2f}") if abs(avg) < 5 else (lambda x: f"{x:.1f}")
+            mets += _rank_row(lab, ranks.loc[fm_team, lab], nn, accent, fmt(v), fmt(avg))
+        mets = (f'<div style="margin-top:26px"><div class="k">Team metrics · FotMob, per match</div>{mets}</div>')
+    img = f'<img src="{logo}" style="width:88px; height:88px; object-fit:contain; flex:none">' if logo else ""
+    tagline = " · ".join(tags) if tags else "No marked style traits"
+    return _CSS + f"""<div class="tm">
+<div class="k" style="display:flex; justify-content:space-between; padding-bottom:12px; border-bottom:1px solid {INK}">
+<span>Team profile · {html.escape(league)}</span><span>Style from {html.escape(source)}</span></div>
+<div style="display:flex; justify-content:space-between; align-items:flex-end; gap:20px; padding:24px 0 22px;
+border-bottom:1px solid {LINE}"><div>
+<div style="display:flex; align-items:center; gap:10px; font-size:12.5px; font-weight:600; letter-spacing:.1em;
+color:{accent}; text-transform:uppercase"><span style="width:26px; height:2px; background:{accent}"></span>
+{html.escape(tagline)}</div>
+<div class="bb" style="font-size:clamp(48px,7vw,96px); line-height:.9; margin-top:10px">{html.escape(col)}</div></div>
+{img}</div>
+<div class="g2" style="padding-top:20px">
+<div><div class="k">Style · league rank</div>{left}</div>
+<div>{sw}{mets}</div></div>
+<div style="margin-top:22px; padding-top:10px; border-top:1px solid {INK}; font-size:11.5px; color:{MUTED2}">
+{html.escape(note or "1º = highest in the league (for goals and xG conceded, 1º = fewest). Filled dot = top third, hollow = bottom third.")}
+</div></div>"""
+
+
+def needs_sheet(active, pool, accent):
+    rows = ""
+    for name, t, w, metrics in active:
+        mets = ", ".join("Height" if k == "height" else D.SHOT_LABEL.get(k) or D.LABEL.get(k, k) for k in metrics)
+        rows += (f'<div class="row" style="flex-wrap:wrap"><b style="width:170px">{html.escape(name)}</b>'
+                 f'<div class="line"><div class="t"></div><div class="f" style="width:{w * 100:.0f}%; '
+                 f'background:{accent}"></div></div><span style="width:44px; text-align:right">{w * 100:.0f}%</span>'
+                 f'<div style="flex-basis:100%; font-size:11.5px; color:{MUTED2}; margin-top:2px">{html.escape(mets)}'
+                 f'</div></div>')
+    if not rows:
+        rows = f'<div class="row" style="color:{MUTED2}">No style trait stands out: the ranking falls back to level.</div>'
+    return _CSS + (f'<div class="tm" style="padding:24px 40px 18px"><div class="k" style="padding-bottom:8px; '
+                   f'border-bottom:1px solid {INK}">What they ask of {D.POOL_SHORT[pool]}</div>{rows}'
+                   f'<div style="font-size:11.5px; color:{MUTED2}; margin-top:10px">Weight = how far above the league '
+                   f'median the team is in that trait. Only traits above the median count.</div></div>')

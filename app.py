@@ -427,21 +427,15 @@ with tabT:
     fm_team = S.match_team(team_col, ids.index)
     tid = ids.get(fm_team) if fm_team else None
     logo = f"https://images.fotmob.com/image_resources/logo/teamlogo/{int(tid)}.png" if tid is not None else ""
-    st.markdown(F.CSS + T.header(team_col, league, logo, S.tags(sty, team_col), source), unsafe_allow_html=True)
-    st.write("")
+    acc_t = SH._accent(*club_colors(crest(tid))) if tid is not None else "#C8102E"
     vals, ranks = T.team_table(league)
     fm_metrics_team = S.match_team(team_col, vals.index) if vals is not None else None
-    c1, c2 = st.columns([1.15, 1])
-    with c1:
-        note = None if sty_csv is not None else ("Approximate style ranks from FotMob team stats "
-                                                 "(1º = highest in the league; for goals conceded and xG against, 1º = fewest).")
-        st.markdown(S.card(sty, team_col, note), unsafe_allow_html=True)
-    with c2:
-        st.markdown(T.strengths_card(sty, team_col), unsafe_allow_html=True)
-        st.write("")
-        mc = T.metrics_card(vals, ranks, fm_metrics_team) if fm_metrics_team else None
-        if mc:
-            st.markdown(mc, unsafe_allow_html=True)
+    note = None if sty_csv is not None else ("Approximate style ranks from FotMob team stats. 1º = highest in the "
+                                             "league (for goals and xG conceded, 1º = fewest). Filled dot = top third, "
+                                             "hollow = bottom third.")
+    st.markdown(T.team_sheet(sty, team_col, league, logo, source, vals, ranks, fm_metrics_team, acc_t, note),
+                unsafe_allow_html=True)
+    st.write("")
 
     shots_lg = D.load_shots(league)
     if shots_lg is not None and tid is not None:
@@ -477,7 +471,7 @@ with tabT:
     with b2:
         nshow = st.slider("Jugadores a mostrar", 10, 50, 20, step=5)
     active = T.team_needs(sty, team_col, pool, needs=mode != "Su estilo")
-    st.markdown(T.needs_card(active, pool, team_col), unsafe_allow_html=True)
+    st.markdown(T.needs_sheet(active, pool, acc_t), unsafe_allow_html=True)
     st.write("")
     all_lg = sorted(df["league"].unique())
     big5 = set(D.BIG5)
