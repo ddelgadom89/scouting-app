@@ -46,6 +46,12 @@ for name, slug, fid in [("Eredivisie", "eredivisie", 57), ("Pro League (BEL)", "
     LEAGUES[name] = dict(files=[f"{EU}/{slug}/players_latest.csv"], gk=f"{EU}/{slug}/gk_latest.csv",
                          positions=f"{EU}/positions.csv", fid=fid, big5=False, lineups=EU, lkey=slug,
                          teams=f"{EU}/{slug}/teams_latest.csv")
+EE = f"{RAW}/fotmob-ligas-este/main/data"
+# Hungría, Bulgaria, Eslovenia, Chipre y Ucrania: FotMob solo publica goles, asistencias y tarjetas -> fuera
+for name, slug, fid in [("Liga I (ROU)", "romania", 189)]:
+    LEAGUES[name] = dict(files=[f"{EE}/{slug}/players_latest.csv"], gk=f"{EE}/{slug}/gk_latest.csv",
+                         positions=f"{EE}/positions.csv", fid=fid, big5=False, lineups=EE, lkey=slug,
+                         teams=f"{EE}/{slug}/teams_latest.csv")
 MY_LEAGUES = [k for k, v in LEAGUES.items() if not v["big5"]]
 BIG5 = [k for k, v in LEAGUES.items() if v["big5"]]
 
@@ -448,6 +454,8 @@ LEAGUE_STRENGTH = {
     "Eredivisie": 0.80, "Championship": 0.78, "Pro League (BEL)": 0.77, "Süper Lig": 0.74, "Bundesliga (AUT)": 0.72,
     "2. Bundesliga": 0.72, "Super League (SUI)": 0.70, "Super League (GRE)": 0.70, "Ligue 2": 0.68,
     "HNL (CRO)": 0.66, "Scottish Premiership": 0.66, "SuperLiga (SRB)": 0.62,
+    "Premier League (UKR)": 0.66, "1. Division (CYP)": 0.62, "Liga I (ROU)": 0.60, "NB I (HUN)": 0.60,
+    "First League (BUL)": 0.55, "PrvaLiga (SVN)": 0.55,
 }
 LEVEL_K = 5.0     # cuántos z vale 1 punto de fuerza de liga (0,29 de diferencia ≈ 1,5 z)
 LEVEL_SPAN = 2.5  # diferencia de nivel (en z) que deja la similitud de nivel en 0
