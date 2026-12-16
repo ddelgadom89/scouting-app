@@ -334,10 +334,11 @@ with tab2:
     st.image(png_r, width="stretch")
     st.download_button("Descargar ranking", png_r, f"{meta['title'].replace(' ', '_')}_{league}.png", "image/png")
     st.divider()
-    kind = st.radio("Gráfico", ["Cuadrante de rol", "Dos métricas", "Solapamiento (3 métricas)"], horizontal=True)
+    kind = st.radio("Gráfico", ["Cuadrante de rol", "Dos métricas", "Solapamiento (3 métricas)", "Pases"],
+                    horizontal=True)
     q1, q2 = st.columns([3, 1])
     opts = {f"{pdf.at[u, 'player']} — {pdf.at[u, 'team']}": u for u in rs.sort_values("Index", ascending=False).index}
-    hl = [opts[k] for k in q1.multiselect("Destacar", list(opts))] if kind != "Solapamiento (3 métricas)" else []
+    hl = [opts[k] for k in q1.multiselect("Destacar", list(opts))] if kind in ("Cuadrante de rol", "Dos métricas") else []
     keys = an["keys"] + share_keys
     season = pdf["season"].dropna().iloc[0] if pdf["season"].notna().any() else ""
     if kind == "Cuadrante de rol":
@@ -358,6 +359,57 @@ with tab2:
         png_q = C.metric_scatter(view, pdf, xk, yk, title, league + age_txt, season, minmin, handle, crest,
                                  highlight=hl, pool=pool, max_labels=nlab)
         fname = f"{title}_{league}.png"
+    elif kind == "Pases":
+        # todas las posiciones de campo (o una) de la liga, con filtro de equipo opcional
+        out_pools = [p_ for p_ in pools if p_ != "GK"]
+        base = df[(df["league"] == league) & (df["pool"].isin(out_pools)) & (df["minutes"] >= minmin)]
+        f1, f2 = st.columns(2)
+        pos_opts = ["Todas las posiciones"] + [D.POOL_LABEL[p_] for p_ in out_pools]
+        pos_pick = f1.selectbox("Posición", pos_opts, index=pos_opts.index(D.POOL_LABEL[pool]) if pool != "GK" else 0,
+                                key="pass_pos")
+        ppool = "" if pos_pick == pos_opts[0] else out_pools[pos_opts.index(pos_pick) - 1]
+        ref = (base if not ppool else base[base["pool"] == ppool]).copy()  # media y quinto superior: toda la liga
+        if "longpct" in ref:  # precisión en largo con muy pocos intentos = ruido (0,5 de 0,5 = 100%)
+            att = ref["long"] / (ref["longpct"] / 100)
+            ref.loc[~(att >= 1.5), "longpct"] = np.nan
+        teams_ = sorted(ref["team"].dropna().unique())
+        team_pick = f2.selectbox("Equipo", ["Todos los equipos"] + teams_, key="pass_team")
+        pv = by_age(ref if team_pick == "Todos los equipos" else ref[ref["team"] == team_pick])
+        PASS_PRESETS = [("Volume and accuracy", "passes", "passpct"),
+                        ("Long passing", "long", "longpct"),
+                        ("Short vs long", "passes", "long"),
+                        ("Passing that creates", "passes", "chances"),
+                        ("Long balls that create", "long", "chances"),
+                        ("Accuracy vs creation", "passpct", "xa")]
+        pkeys = [k for k in ("passes", "passpct", "long", "longpct", "chances", "bigch", "xa", "assists")
+                 if k in ref and ref[k].notna().sum() >= 5]
+        PASS_PRESETS = [t for t in PASS_PRESETS if t[1] in pkeys and t[2] in pkeys]
+        choice = st.selectbox("Combinación", [t for t, _, _ in PASS_PRESETS] + ["Personalizada"], key="pass_combo",
+                              help="FotMob no da pases progresivos ni que rompen líneas. Lo más cercano son "
+                                   "«Chances created» (pases que acaban en tiro) y xA.")
+        if choice == "Personalizada":
+            m1, m2, m3 = st.columns([1, 1, 2])
+            xk = m1.selectbox("Eje X", pkeys, format_func=D.LABEL.get, key="pass_x")
+            yk = m2.selectbox("Eje Y", pkeys, index=min(1, len(pkeys) - 1), format_func=D.LABEL.get, key="pass_y")
+            title = m3.text_input("Título", f"{D.LABEL[yk]} vs {D.LABEL[xk]}", key="pass_title")
+        else:
+            title, xk, yk = next(p_ for p_ in PASS_PRESETS if p_[0] == choice)
+        popts = {f"{r.player} — {r.team}": u for u, r in pv.sort_values(yk, ascending=False).iterrows()}
+        hl = [popts[k] for k in q1.multiselect("Destacar", list(popts), key="pass_hl")]
+        nlab = q2.slider("Nombres", 5, 40, 24 if team_pick == "Todos los equipos" else 30, key="pass_nlab")
+        if pv[[xk, yk]].dropna().shape[0] < 2:
+            st.warning("No hay suficientes jugadores con esos filtros.")
+            st.stop()
+        who = (D.POOL_SHORT[ppool] if ppool else "outfield players")
+        if team_pick != "Todos los equipos":
+            who += f" of {team_pick}"
+            st.caption("Medias y «top fifth» calculados con toda la liga, para ver a ese equipo en contexto.")
+        png_q = C.metric_scatter(pv, ref, xk, yk, title, league + age_txt, season, minmin, handle, crest,
+                                 highlight=hl, pool=who, max_labels=nlab,
+                                 context=ref if team_pick != "Todos los equipos" else None)
+        if "longpct" in (xk, yk):
+            st.caption("Precisión en balón largo: solo jugadores con 1,5+ intentos por 90.")
+        fname = f"{title}_{league}_{team_pick if team_pick != 'Todos los equipos' else 'all'}.png"
     else:
         defaults = [k for k in C.VENN_PRESETS.get(pool, []) if k in keys]
         defaults += [k for k in keys if k not in defaults][: 3 - len(defaults)]

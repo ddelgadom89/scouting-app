@@ -98,6 +98,7 @@ OUT_METRICS = {
     "drib": ("Successful dribbles", "won_contest", "p90"), "dribpct": ("Dribble success", "won_contest_sub", "pct"),
     "passes": ("Accurate passes", "accurate_pass", "p90"), "passpct": ("Pass accuracy", "accurate_pass_sub", "pct"),
     "long": ("Accurate long balls", "accurate_long_balls", "p90"),
+    "longpct": ("Long ball accuracy", "accurate_long_balls_sub", "pct"),
     "recov": ("Ball recoveries", "ball_recovery", "p90"), "tackles": ("Tackles", "total_tackle", "p90"),
     "inter": ("Interceptions", "interception", "p90"), "clear": ("Clearances", "effective_clearance", "p90"),
     "blocks": ("Blocks", "outfielder_block", "p90"), "poss3": ("Possession won, final third", "poss_won_att_3rd", "p90"),
@@ -463,7 +464,7 @@ LEVEL_SPAN = 2.5  # diferencia de nivel (en z) que deja la similitud de nivel en
 # pilar de cada métrica para equilibrar la similitud
 SIM_PILLAR = {**{k: "Attacking" for k in ("goals", "xg", "shots", "sot", "box")},
               **{k: "Creating" for k in ("assists", "xa", "chances", "bigch")},
-              **{k: "On the ball" for k in ("drib", "dribpct", "passes", "passpct", "long")},
+              **{k: "On the ball" for k in ("drib", "dribpct", "passes", "passpct", "long", "longpct")},
               **{k: "Defending" for k in ("recov", "tackles", "inter", "clear", "blocks", "poss3")},
               **{k: "Shot stopping" for k in ("savepct", "gp", "saves")},
               **{k: "Results" for k in ("gc", "cspct")},

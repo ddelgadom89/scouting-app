@@ -588,9 +588,11 @@ def _short(name):
 
 
 def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle, crest, highlight=(),
-                   pool="", young=21, max_labels=24):
+                   pool="", young=21, max_labels=24, context=None):
+    """context: resto de la liga, dibujado como puntos tenues de fondo (p. ej. al filtrar un equipo)."""
     BG, PANEL, TXT, MUTED, TEAL, ORANGE = LP, "#FFFFFF", LINK, LGREY, LACC, LINK  # estilo minimalista claro
     plt.rcParams.update({"font.family": "DejaVu Sans"})
+    _pc = lambda k: k in D.PCT_KEYS and k not in D.SHARE  # noqa: E731  (precisión en %)
     d = view[[xk, yk, "player", "team_id", "age"]].dropna(subset=[xk, yk]).copy()
     P = pool_df[[xk, yk]].dropna()
     ax_avg, ay_avg = P[xk].mean(), P[yk].mean()
@@ -602,16 +604,18 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
     lx = D.LABEL[xk] if D.LABEL[xk].startswith("x") else D.LABEL[xk].lower()
     ly = D.LABEL[yk] if D.LABEL[yk].startswith("x") else D.LABEL[yk].lower()
     fig.text(0.05, Y(0.85), title.upper(), fontsize=40, color=TXT, fontfamily=TITLE_FONT)
-    per = ", percentiles" if MODE["csv"] else ("" if (xk in D.SHARE and yk in D.SHARE) else ", per 90")
+    per = ", percentiles" if MODE["csv"] else ("" if all(k in D.PCT_KEYS for k in (xk, yk)) else ", per 90")
     mins_t = "CSV sample" if MODE["csv"] else f"{minmin}+ minutes"
     fig.text(0.05, Y(1.18), f"{league} {season} · {D.LABEL[yk]} against {lx}{per} · {mins_t} · "
-             f"{len(d)} {D.POOL_SHORT.get(pool, 'players')}", fontsize=9.5, color=MUTED)
+             f"{len(d)} {D.POOL_SHORT.get(pool, pool or 'players')}", fontsize=9.5, color=MUTED)
     ax = fig.add_axes([0.08, 0.095, 0.88, Y(1.55) - 0.095])
     ax.set_facecolor(BG)
     for s in ax.spines.values():
         s.set_visible(False)
-    xmax, ymax = d[xk].max(), d[yk].max()
-    xmin, ymin = min(0, d[xk].min()), min(0, d[yk].min())
+    E = d if context is None else pd.concat([d[[xk, yk]], context[[xk, yk]].dropna()])
+    xmax, ymax = E[xk].max(), E[yk].max()
+    _lo = lambda k: E[k].min() - (E[k].max() - E[k].min()) * 0.04 if _pc(k) else min(0, E[k].min())  # noqa: E731
+    xmin, ymin = _lo(xk), _lo(yk)
     px, py = (xmax - xmin) * 0.06, (ymax - ymin) * 0.07
     ax.set_xlim(xmin - px, xmax + px * 1.6)
     ax.set_ylim(ymin - py, ymax + py * 1.6)
@@ -623,18 +627,22 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
             fontweight="bold", color=BG, bbox=dict(boxstyle="round,pad=0.35", fc=TEAL, ec="none"), zorder=3)
     ax.text(x1 - px * 0.15, y1 - py * 0.85, f"Top fifth for both: {len(top)} of {len(d)}", ha="right", va="top",
             fontsize=8, color=MUTED, zorder=3)
+    if context is not None:
+        cx_ = context.drop(index=d.index, errors="ignore")[[xk, yk]].dropna()
+        ax.scatter(cx_[xk], cx_[yk], s=14, color="#D9D9D2", lw=0, zorder=1)
     ax.axvline(ax_avg, color="#9A9DA3", ls=":", lw=1, zorder=1)
     ax.axhline(ay_avg, color="#9A9DA3", ls=":", lw=1, zorder=1)
-    af = ".0f" if _is_pctkey(xk) else ".2f"
+    af = ".0f" if _is_pctkey(xk) else (".1f" if _pc(xk) else ".2f")
     ax.text(ax_avg, ymin - py * 0.85, f" AVG {ax_avg:{af}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom")
-    ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:{'.0f' if _is_pctkey(yk) else '.2f'}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
+    ax.text(xmax + px * 1.5, ay_avg, f"AVG {ay_avg:{'.0f' if _is_pctkey(yk) else ('.1f' if _pc(yk) else '.2f')}}", color=ORANGE, fontsize=8, fontweight="bold", va="bottom",
             ha="right", zorder=11)
     ax.text(xmin - px * 0.6, ymax + py * 1.3, f"{D.LABEL[yk]} first", color=MUTED, fontsize=8.5, va="top",
             fontweight="bold")
     ax.text(xmax + px * 1.3, ymin - py * 0.6, f"{D.LABEL[xk]} first", color=MUTED, fontsize=8.5, ha="right",
             fontweight="bold")
     ax.tick_params(colors=MUTED, labelsize=9, length=0)
-    unit = lambda k: " (% of team) →" if k in D.SHARE else (" (percentile) →" if _is_pctkey(k) else " per 90 →")  # noqa: E731
+    unit = lambda k: " (% of team) →" if k in D.SHARE else (" (percentile) →" if _is_pctkey(k) else  # noqa: E731
+                                                          (" (%) →" if _pc(k) else " per 90 →"))
     ax.set_xlabel(f"{D.LABEL[xk]}{unit(xk)}", color=TXT, fontsize=10, labelpad=8)
     ax.set_ylabel(f"{D.LABEL[yk]}{unit(yk)}", color=TXT, fontsize=10, labelpad=8)
     # quién lleva nombre (prioridad: destacados, extremos, top fifth, mejores por suma de percentiles)
@@ -715,16 +723,17 @@ def metric_scatter(view, pool_df, xk, yk, title, league, season, minmin, handle,
                                     boxstyle="round,pad=0,rounding_size=0.012", fc=PANEL, ec=ORANGE, lw=1.3, zorder=9))
         ax.text(cx - bw / 2 + 0.012, cy + bh / 2 - 0.016, f"MOST {D.LABEL[k].upper()}", transform=ax.transAxes,
                 fontsize=7, color=ORANGE, fontweight="bold", va="top", zorder=10)
-        vfmt = lambda kk, v: f"{v:.0f}%" if kk in D.SHARE else (f"{v:.0f}" if _is_pctkey(kk) else f"{v:.2f}")  # noqa: E731
+        vfmt = lambda kk, v: f"{v:.0f}%" if (kk in D.SHARE or _pc(kk)) else (f"{v:.0f}" if _is_pctkey(kk) else f"{v:.2f}")  # noqa: E731
         ax.text(cx - bw / 2 + 0.012, cy + 0.0, f"{r['player']} {vfmt(k, r[k])}", transform=ax.transAxes, fontsize=9.5,
                 color=TXT, fontweight="bold", va="center", zorder=10)
         ax.text(cx - bw / 2 + 0.012, cy - bh / 2 + 0.014,
                 (f"with percentile {r[other]:.0f} in {oth}" if _is_pctkey(other) else
-                 f"with {vfmt(other, r[other])} {oth}" + ("" if other in D.SHARE else " per 90")),
+                 f"with {vfmt(other, r[other])} {oth}" + ("" if other in D.PCT_KEYS else " per 90")),
                 transform=ax.transAxes, fontsize=7.5, color=MUTED, va="bottom", zorder=10)
     young_note = f" Blue name: {young} or under." if d["age"].notna().any() else ""
     fig.text(0.05, 0.03, f"Dotted lines: average of all {len(P)} players in the sample.{young_note} "
-             f"Shaded box: top fifth for both measures.", fontsize=7.5, color=MUTED)
+             f"Shaded box: top fifth for both measures." + (" Light dots: rest of the league." if context is not None
+                                                            else ""), fontsize=7.5, color=MUTED)
     fig.text(0.05, 0.014, f"Data: {MODE['source']} · Made with Python & matplotlib", fontsize=7.5, color=MUTED)
     fig.text(0.96, 0.018, handle, fontsize=8.5, color=TXT, ha="right", fontweight="bold")
     return _png(fig, BG)
