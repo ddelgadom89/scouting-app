@@ -536,7 +536,26 @@ with tabT:
                 col.image(img, width="stretch")
                 col.download_button(f"⬇ {lab} (PNG)", img, f"{nm}_{lab}.png".replace(" ", "_"), "image/png",
                                     key=f"dl_{lab}")
-    st.subheader(f"Jugadores que encajan · {D.POOL_LABEL[pool]}")
+    # --- Plantilla y necesidades ---
+    sq = None
+    if tid is not None:
+        fi = (ex_i or {}).get(int(tid), {})
+        sq = T.squad_needs(df, league, int(tid), minmin, fi.get("formation"))
+    if sq is not None:
+        st.subheader("Plantilla y necesidades")
+        fs = fi.get("form_share")
+        note = f"{fs:.0%} of games" if fs and fs == fs and fi.get("formation") in T.SHAPES else "assumed shape"
+        st.markdown(T.squad_sheet(sq, fm_team or team_col, league, note, acc_t), unsafe_allow_html=True)
+        st.write("")
+        order = [n["pool"] for n in sq["needs"]] + [p_ for p_ in pools if p_ not in {n["pool"] for n in sq["needs"]}]
+        pool_r = st.selectbox("Posición a reforzar", order,
+                              format_func=lambda p_: f"{T.POS_ES.get(p_, D.POOL_LABEL[p_])}"
+                              + next((f" · {n['tag'].lower()}" for n in sq["needs"] if n["pool"] == p_), ""),
+                              key=f"pool_r_{league}_{tid}", help="Por defecto, la más urgente según los datos.")
+        starter_lvl = next((n["starter_nivel"] for n in sq["needs"] if n["pool"] == pool_r), None)
+    else:
+        pool_r, starter_lvl = pool, None
+    st.subheader(f"Jugadores que encajan · {D.POOL_LABEL[pool_r]}")
     a1, a2, a3 = st.columns([1.2, 1.2, 1])
     with a1:
         mode = st.radio("Criterio", ["Su estilo", "Estilo + carencias"], horizontal=True,
@@ -553,15 +572,15 @@ with tabT:
         maxv = st.number_input("Valor de mercado máximo (M€, 0 = sin límite)", 0.0, 300.0, 0.0, step=0.5)
     with b2:
         nshow = st.slider("Jugadores a mostrar", 10, 50, 20, step=5)
-    active = T.team_needs(sty, team_col, pool, needs=mode != "Su estilo")
-    st.markdown(T.needs_sheet(active, pool, acc_t), unsafe_allow_html=True)
+    active = T.team_needs(sty, team_col, pool_r, needs=mode != "Su estilo")
+    st.markdown(T.needs_sheet(active, pool_r, acc_t), unsafe_allow_html=True)
     st.write("")
     all_lg = sorted(df["league"].unique())
     big5 = set(D.BIG5)
     lgs = ([league] if scope == "Su liga"
            else [l for l in all_lg if l in big5 and l != league] if scope == "Top 5"
            else [l for l in all_lg if l not in big5 and l != league])
-    res = T.candidates(df, pool, minmin, league, active, w_fit, exclude_team=fm_team, leagues=lgs)
+    res = T.candidates(df, pool_r, minmin, league, active, w_fit, exclude_team=fm_team, leagues=lgs)
     if res.empty:
         st.warning("No hay jugadores con esos filtros.")
     else:
@@ -572,11 +591,15 @@ with tabT:
         dims = [n for n, *_ in active if n in res]
         sp_cols = [c for c in ("hdr_goals_tot", "sp_goals_tot") if "Set pieces" in dims and c in res
                    and res[c].notna().any()]
-        tbl = res[["player", "team", "league", "age", "market_value", "minutes", "Score", "Encaje", "Nivel", "Z-Rating"]
-                  + dims + sp_cols].copy()
+        vs_cols = []
+        if starter_lvl is not None:
+            res["vs titular"] = res["Nivel"] - starter_lvl
+            vs_cols = ["vs titular"]
+        tbl = res[["player", "team", "league", "age", "market_value", "minutes", "Score", "Encaje", "Nivel"] + vs_cols
+                  + ["Z-Rating"] + dims + sp_cols].copy()
         tbl = tbl.rename(columns={n: T.DIM_ES.get(n, n) for n in dims})
         tbl["age"] = tbl["age"].round(0)
-        for c in ["Score", "Encaje", "Nivel", "Z-Rating"] + [T.DIM_ES.get(n, n) for n in dims]:
+        for c in ["Score", "Encaje", "Nivel", "Z-Rating"] + vs_cols + [T.DIM_ES.get(n, n) for n in dims]:
             tbl[c] = tbl[c].round(0 if c != "Z-Rating" else 1)
         cfg = {"player": "Jugador", "team": "Equipo", "league": "Liga", "minutes": "Min",
                "age": st.column_config.NumberColumn("Edad", format="%d"),
@@ -588,6 +611,9 @@ with tabT:
                "Nivel": st.column_config.NumberColumn("Nivel", format="%d",
                                                       help=f"Z-Rating ajustado a la fuerza de la liga ({league}): 30 → 0, 75 → 100"),
                "Z-Rating": st.column_config.NumberColumn("Z-Rating (su liga)", format="%.1f"),
+               "vs titular": st.column_config.NumberColumn("vs titular", format="%+d",
+                                                           help="Nivel del candidato menos el del titular más flojo "
+                                                                "del equipo en ese puesto (+ = le mejora)"),
                "hdr_goals_tot": st.column_config.NumberColumn("Goles de cabeza", format="%d"),
                "sp_goals_tot": st.column_config.NumberColumn("Goles a balón parado", format="%d",
                                                              help="Córner, falta y saque de banda (sin penaltis)")}
@@ -595,7 +621,7 @@ with tabT:
                     help="Percentil en su liga y posición") for n in dims})
         st.dataframe(tbl, column_config=cfg, hide_index=True, width="stretch", height=min(60 + 35 * len(tbl), 760))
         st.download_button("Descargar CSV", tbl.to_csv(index=False).encode(),
-                           f"encaje_{team_col}_{pool}.csv".replace(" ", "_"), "text/csv")
+                           f"encaje_{team_col}_{pool_r}.csv".replace(" ", "_"), "text/csv")
         st.caption("Encaje = percentiles del jugador (dentro de su liga y posición) en las métricas que pide cada rasgo, "
                    "ponderados por lo marcado que es ese rasgo en el equipo. Nivel = Z-Rating corregido por la fuerza "
                    "de la liga, para que un 65 en una liga menor no valga lo mismo que en la Premier.")

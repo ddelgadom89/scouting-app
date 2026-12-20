@@ -638,3 +638,202 @@ TEAM_SCATTER_PRESETS = [
     ("Control vs pressing", "Possession %", "Possession won, final third"),
     ("Where the shots come from", "Shots from inside the box", "Shots conceded inside the box"),
 ]
+
+
+# ---------------------------------------------------------------------------
+# Plantilla y necesidades: once tipo, siguiente en la rotación y urgencia de cada puesto
+# plantillas por dibujo: (pool, x 0-100 de izquierda a derecha, y 0-100 desde la portería propia)
+SHAPES = {
+    "4-2-3-1": [("GK", 50, 6), ("FB", 12, 26), ("CB", 37, 22), ("CB", 63, 22), ("FB", 88, 26), ("DM", 37, 44),
+                ("DM", 63, 44), ("W", 14, 66), ("CAM", 50, 64), ("W", 86, 66), ("ST", 50, 86)],
+    "4-1-4-1": [("GK", 50, 6), ("FB", 12, 26), ("CB", 37, 22), ("CB", 63, 22), ("FB", 88, 26), ("DM", 50, 40),
+                ("W", 12, 62), ("CAM", 37, 58), ("CAM", 63, 58), ("W", 88, 62), ("ST", 50, 86)],
+    "4-3-3": [("GK", 50, 6), ("FB", 12, 26), ("CB", 37, 22), ("CB", 63, 22), ("FB", 88, 26), ("DM", 50, 40),
+              ("CAM", 30, 56), ("CAM", 70, 56), ("W", 14, 78), ("ST", 50, 86), ("W", 86, 78)],
+    "4-4-2": [("GK", 50, 6), ("FB", 12, 26), ("CB", 37, 22), ("CB", 63, 22), ("FB", 88, 26), ("W", 12, 56),
+              ("DM", 37, 50), ("CAM", 63, 50), ("W", 88, 56), ("ST", 37, 84), ("ST", 63, 84)],
+    "3-4-2-1": [("GK", 50, 6), ("CB", 25, 22), ("CB", 50, 20), ("CB", 75, 22), ("FB", 10, 48), ("DM", 37, 44),
+                ("DM", 63, 44), ("FB", 90, 48), ("CAM", 32, 68), ("CAM", 68, 68), ("ST", 50, 86)],
+    "3-4-3": [("GK", 50, 6), ("CB", 25, 22), ("CB", 50, 20), ("CB", 75, 22), ("FB", 10, 48), ("DM", 37, 44),
+              ("DM", 63, 44), ("FB", 90, 48), ("W", 18, 76), ("ST", 50, 86), ("W", 82, 76)],
+    "3-5-2": [("GK", 50, 6), ("CB", 25, 22), ("CB", 50, 20), ("CB", 75, 22), ("FB", 10, 50), ("DM", 50, 40),
+              ("CAM", 30, 58), ("CAM", 70, 58), ("FB", 90, 50), ("ST", 37, 84), ("ST", 63, 84)],
+    "3-4-1-2": [("GK", 50, 6), ("CB", 25, 22), ("CB", 50, 20), ("CB", 75, 22), ("FB", 10, 48), ("DM", 37, 44),
+                ("DM", 63, 44), ("FB", 90, 48), ("CAM", 50, 66), ("ST", 37, 86), ("ST", 63, 86)],
+}
+SHAPES["5-3-2"] = SHAPES["3-5-2"]
+SHAPES["5-4-1"] = SHAPES["3-4-2-1"]
+SHAPES["4-1-2-1-2"] = [("GK", 50, 6), ("FB", 12, 26), ("CB", 37, 22), ("CB", 63, 22), ("FB", 88, 26),
+                       ("DM", 50, 38), ("CAM", 28, 54), ("CAM", 72, 54), ("CAM", 50, 68), ("ST", 37, 86),
+                       ("ST", 63, 86)]
+SHAPES["4-3-1-2"] = SHAPES["4-1-2-1-2"]
+SHAPES["4-2-2-2"] = [("GK", 50, 6), ("FB", 12, 26), ("CB", 37, 22), ("CB", 63, 22), ("FB", 88, 26),
+                     ("DM", 37, 42), ("DM", 63, 42), ("CAM", 22, 64), ("CAM", 78, 64), ("ST", 37, 86), ("ST", 63, 86)]
+POS_EN = {"GK": "Goalkeeper", "CB": "Centre-back", "FB": "Full-back", "DM": "Defensive midfield",
+          "CAM": "Central midfield", "W": "Winger", "ST": "Striker"}
+POS_ES = {"GK": "Portero", "CB": "Central", "FB": "Lateral", "DM": "Pivote", "CAM": "Interior / mediapunta",
+          "W": "Extremo", "ST": "Delantero"}
+
+
+def _surname(n):
+    p = str(n).split()
+    return p[-1] if len(p) > 1 and len(n) > 13 else str(n)
+
+
+def squad_needs(df, league, tid, minmin, formation=None):
+    """-> dict(formation, slots=[{pool,x,y,starter,backup}], needs=[{pool, score, tag, reasons, starter_nivel}])"""
+    team = df[(df["league"] == league) & (df["team_id"] == tid)]
+    if team.empty:
+        return None
+    form = formation if formation in SHAPES else "4-2-3-1"
+    shape = SHAPES[form]
+    # rating y puesto en la liga de cada jugador del equipo (solo con minutos suficientes)
+    info = {}
+    for pool in {p for p, *_ in shape}:
+        lp = D.league_pool(df, league, pool, minmin)
+        if len(lp) < 6:
+            continue
+        zr = D.analyze(lp, pool)["zr"]
+        zr = zr if isinstance(zr, pd.Series) else zr.iloc[:, 0]
+        rk = zr.rank(ascending=False, method="min")
+        for u in team.index.intersection(lp.index):
+            info[u] = dict(zr=float(zr[u]), rank=int(rk[u]), n=len(lp), pct=float((len(lp) - rk[u]) / max(len(lp) - 1, 1)))
+    tv, tr, _ = team_extras(league)
+    tm, _meta = team_matrix(league)
+    weak_att = weak_def = 0.0
+    if tm is not None and tid in tm.index:
+        for lab, inv, attr in (("xG", False, "att"), ("xG against", True, "def")):
+            if lab in tm:
+                r_ = tm[lab].rank(ascending=inv)[tid] if not inv else tm[lab].rank(ascending=True)[tid]
+                n_ = tm[lab].notna().sum()
+                frac = (r_ - 1) / max(n_ - 1, 1)  # 0 = mejor
+                frac = 1 - frac if not inv else frac
+                if attr == "att":
+                    weak_att = frac
+                else:
+                    weak_def = frac
+    slots, needs = [], []
+    for pool in dict.fromkeys(p for p, *_ in shape):
+        k = sum(1 for p, *_ in shape if p == pool)
+        pl = team[team["pool"] == pool].sort_values("minutes", ascending=False)
+        starters, rest = pl.iloc[:k], pl.iloc[k:]
+        backup = rest.iloc[0] if len(rest) else None
+        st_rows = [r for _, r in starters.iterrows()]
+        pts = [(x, y) for p, x, y in shape if p == pool]
+        for i, (x, y) in enumerate(pts):
+            s_ = st_rows[i] if i < len(st_rows) else None
+            b_ = None
+            if s_ is not None and i == 0 and backup is not None:
+                b_ = backup
+            elif i > 0 and len(rest) > i:
+                b_ = rest.iloc[i]
+            slots.append(dict(pool=pool, x=x, y=y,
+                              starter=None if s_ is None else dict(name=s_["player"], age=s_["age"],
+                                                                   minutes=s_["minutes"], **info.get(s_.name, {})),
+                              backup=None if b_ is None else dict(name=b_["player"], age=b_["age"],
+                                                                  minutes=b_["minutes"], **info.get(b_.name, {}))))
+        # urgencia del puesto: el titular más flojo, la profundidad, la edad y lo que le falta al equipo
+        rated = [info[r.name] for r in st_rows if r.name in info]
+        reasons = []
+        if len(st_rows) < k:
+            weak, reasons = 1.0, [f"Only {len(st_rows)} of {k} starting spots covered"]
+            worst = None
+        elif rated:
+            worst = min(rated, key=lambda d: d["zr"])
+            weak = 1 - worst["pct"]
+            wname = next(r["player"] for r in st_rows if r.name in info and info[r.name] is worst)
+            reasons.append(f"{wname}: {worst['rank']}º of {worst['n']} {D.POOL_SHORT[pool]} (rating {worst['zr']:.0f})")
+        else:
+            worst, weak = None, 0.7
+            reasons.append("Starters below the minutes threshold")
+        deep = rest[rest["minutes"] >= 270]
+        if pool == "GK":  # los porteros apenas rotan: no penalizar la falta de suplente con minutos
+            depth = 0.3
+        elif deep.empty:
+            depth = 1.0
+            reasons.append("No backup with minutes")
+        else:
+            bi = info.get(deep.index[0])
+            depth = 1 - bi["pct"] if bi else 0.6
+            if bi and bi["pct"] < 0.35:
+                reasons.append(f"Backup {deep.iloc[0]['player']} rated {bi['zr']:.0f}")
+        ages = [r["age"] for r in st_rows if pd.notna(r["age"])]
+        old = max(ages) if ages else 0
+        agef = 1.0 if old >= 32 else 0.5 if old >= 30 else 0.0
+        if agef:
+            reasons.append(f"Starter aged {old:.0f}")
+        teamf = weak_att if pool in ("ST", "W", "CAM") else weak_def if pool in ("GK", "CB", "DM", "FB") else 0
+        if teamf >= 0.6:
+            reasons.append("Team in the bottom third for " + ("xG" if pool in ("ST", "W", "CAM") else "xG against"))
+        score = 100 * (0.5 * weak + 0.25 * depth + 0.12 * agef + 0.13 * teamf)
+        needs.append(dict(pool=pool, score=score, reasons=reasons,
+                          starter_nivel=None if worst is None else (worst["zr"] - 30) / 45 * 100))
+    needs.sort(key=lambda d: -d["score"])
+    for i, n_ in enumerate(needs):
+        n_["tag"] = ("Most urgent" if i == 0 and n_["score"] >= 40 else
+                     "Needed" if i <= 2 and n_["score"] >= 45 else "Watch" if n_["score"] >= 38 else "Covered")
+    return dict(formation=form, slots=slots, needs=needs)
+
+
+def squad_sheet(m, team, league, form_note, accent):
+    """Pizarra minimalista (once tipo + siguiente en la rotación) y lista de puestos por urgencia."""
+    urgent = {n["pool"] for n in m["needs"] if n["tag"] in ("Most urgent", "Needed")}
+    W, H = 340, 470
+    px = lambda x: 20 + x / 100 * (W - 40)  # noqa: E731
+    py = lambda y: H - 18 - y / 100 * (H - 36)  # noqa: E731
+    g = [f'<rect x="10" y="8" width="{W-20}" height="{H-16}" fill="none" stroke="{LINE}" stroke-width="1.2"/>',
+         f'<line x1="10" y1="{H/2}" x2="{W-10}" y2="{H/2}" stroke="{LINE}"/>',
+         f'<circle cx="{W/2}" cy="{H/2}" r="38" fill="none" stroke="{LINE}"/>',
+         f'<rect x="{W/2-75}" y="{H-8-62}" width="150" height="62" fill="none" stroke="{LINE}"/>',
+         f'<rect x="{W/2-75}" y="8" width="150" height="62" fill="none" stroke="{LINE}"/>']
+    for s in m["slots"]:
+        x, y = px(s["x"]), py(s["y"])
+        st_, bk = s["starter"], s["backup"]
+        hot = s["pool"] in urgent
+        if st_ is None:
+            g.append(f'<circle cx="{x}" cy="{y}" r="15" fill="{PAPER}" stroke="{accent}" stroke-dasharray="3 3" '
+                     f'stroke-width="1.5"/><text x="{x}" y="{y+4}" text-anchor="middle" font-size="11" '
+                     f'fill="{accent}" font-weight="700">?</text>')
+            continue
+        zr = st_.get("zr")
+        lab = f"{zr:.0f}" if zr is not None else "–"
+        pct = st_.get("pct", 0.5)
+        fill = INK if pct >= 0.66 else PAPER
+        txt = PAPER if pct >= 0.66 else INK
+        g.append(f'<circle cx="{x}" cy="{y}" r="15" fill="{fill}" stroke="{accent if hot else INK}" '
+                 f'stroke-width="{2 if hot else 1.2}"/>'
+                 f'<text x="{x}" y="{y+4}" text-anchor="middle" font-size="11" font-weight="700" fill="{txt}">{lab}</text>'
+                 f'<text x="{x}" y="{y+28}" text-anchor="middle" font-size="10.5" font-weight="700" fill="{INK}">'
+                 f'{html.escape(_surname(st_["name"]))}</text>')
+        if bk is not None:
+            g.append(f'<text x="{x}" y="{y+40}" text-anchor="middle" font-size="9" fill="{MUTED2}">'
+                     f'{html.escape(_surname(bk["name"]))}</text>')
+        if hot:
+            g.append(f'<circle cx="{x+12}" cy="{y-12}" r="3.5" fill="{accent}"/>')
+    pitch = f'<svg viewBox="0 0 {W} {H}" width="100%" style="max-width:{W}px">{"".join(g)}</svg>'
+    rows = ""
+    for i, n in enumerate(m["needs"], 1):
+        col = accent if n["tag"] in ("Most urgent", "Needed") else INK if n["tag"] == "Watch" else MUTED2
+        rows += (f'<div style="padding:12px 0; border-bottom:1px solid {HAIR}">'
+                 f'<div style="display:flex; align-items:baseline; gap:10px">'
+                 f'<span class="bb" style="font-size:22px; width:22px; color:{MUTED2}">{i}</span>'
+                 f'<span style="font-weight:700; font-size:14px; flex:1">{POS_EN[n["pool"]]}</span>'
+                 f'<span style="font-size:10.5px; letter-spacing:.12em; font-weight:700; color:{col}; '
+                 f'text-transform:uppercase">{n["tag"]}</span></div>'
+                 f'<div class="line" style="margin:6px 0 4px 32px"><div class="t"></div>'
+                 f'<div class="f" style="width:{n["score"]:.0f}%; background:{col}"></div>'
+                 f'<div class="d" style="left:{n["score"]:.0f}%; background:{col}; border-color:{col}"></div></div>'
+                 f'<div style="margin-left:32px; font-size:12px; color:{MUTED2}">'
+                 f'{" · ".join(html.escape(r) for r in n["reasons"]) or "Well covered"}</div></div>')
+    return _CSS + f"""<div class="tm">
+<div class="k" style="padding-bottom:12px; border-bottom:1px solid {INK}">Squad needs · {html.escape(league)}</div>
+<div style="display:flex; gap:40px; flex-wrap:wrap; padding-top:18px">
+<div style="flex:0 0 340px"><div class="k" style="margin-bottom:6px">{html.escape(m["formation"])} · {html.escape(form_note)}</div>
+{pitch}
+<div style="font-size:11px; color:{MUTED2}; margin-top:6px">Number: rating in the league (dark = top third).
+Under each name: next in line. <span style="color:{accent}">●</span> position to strengthen.</div></div>
+<div style="flex:1; min-width:320px"><div class="k" style="margin-bottom:2px">Where {html.escape(team)} needs help</div>{rows}</div>
+</div>
+<div style="margin-top:18px; padding-top:10px; border-top:1px solid {INK}; font-size:11.5px; color:{MUTED2}">
+Urgency (0–100) mixes the weakest starter's league rank (50%), the quality of the next in line (25%), the starter's
+age (12%) and the team's xG / xG against (13%). Starters: players with most minutes in that position.</div></div>"""
