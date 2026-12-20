@@ -492,6 +492,34 @@ with tabT:
         st.markdown(T.extras_sheet(ex_v, ex_r, ex_i, int(tid), acc_t), unsafe_allow_html=True)
     st.write("")
 
+    tm, tmeta = T.team_matrix(league)
+    if tm is not None and len(tm) >= 4:
+        st.subheader("Todos los equipos")
+        presets_t = [p_ for p_ in T.TEAM_SCATTER_PRESETS if p_[1] in tmeta and p_[2] in tmeta
+                     and tm[[p_[1], p_[2]]].dropna().shape[0] >= 4]
+        tnames = [t_ for t_, *_ in presets_t] + ["Personalizada"]
+        tc1, tc2 = st.columns([2, 2])
+        tchoice = tc1.selectbox("Combinación", tnames, key="tsc_combo",
+                                help="Los ejes de «menos es mejor» (xG en contra, goles encajados…) se invierten: "
+                                     "arriba a la derecha siempre es lo bueno.")
+        if tchoice == "Personalizada":
+            opts_t = [k for k in tmeta if tm[k].notna().sum() >= 4]
+            u1, u2, u3 = st.columns([1, 1, 1.2])
+            txk = u1.selectbox("Eje X", opts_t, key="tsc_x")
+            tyk = u2.selectbox("Eje Y", opts_t, index=min(1, len(opts_t) - 1), key="tsc_y")
+            ttitle = u3.text_input("Título", f"{tyk} vs {txk}", key="tsc_title")
+        else:
+            ttitle, txk, tyk = next(p_ for p_ in presets_t if p_[0] == tchoice)
+        name_of = dict(zip(tm["team"], tm.index))
+        dflt = [n for n, k in name_of.items() if tid is not None and k == int(tid)]
+        thl = [name_of[n] for n in tc2.multiselect("Destacar", sorted(name_of), default=dflt, key="tsc_hl")]
+        tseason = df.loc[df["league"] == league, "season"].dropna()
+        png_t = C.team_scatter(tm, tmeta, txk, tyk, ttitle, league, tseason.iloc[0] if len(tseason) else "", handle,
+                               crest, thl, acc_t)
+        st.image(png_t, width="stretch")
+        st.download_button("Descargar gráfico de equipos", png_t, f"{ttitle}_{league}.png".replace(" ", "_"),
+                           "image/png", key="dl_tsc")
+
     shots_lg = D.load_shots(league)
     if shots_lg is not None and tid is not None:
         st.subheader("Mapa de tiros del equipo")

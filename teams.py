@@ -589,3 +589,52 @@ def extras_sheet(vals, ranks, info, tid, accent):
 Non-penalty shots. Goals minus xG over the season: + means finishing above the chances. xG against minus goals
 conceded: + means conceding less than expected (goalkeeping, luck). Continuity: starters kept from the previous game.
 Squad figures use starting XIs only.</div></div>"""
+
+
+def team_matrix(league):
+    """Todas las métricas de equipo juntas (FotMob + tiros/alineaciones), una fila por team_id.
+    -> (df con columna 'team', meta {etiqueta: (más alto = mejor, formato)})"""
+    meta, parts = {}, []
+    t = D._read(D.LEAGUES.get(league, {}).get("teams"))
+    vals, _ = team_table(league)
+    if t is not None and vals is not None and "team_id" in t:
+        ids = t.drop_duplicates("team_id").set_index("team")["team_id"]
+        fm = vals.copy()
+        fm.index = [int(ids[n]) for n in fm.index]
+        parts.append(fm)
+        for lab, _, kind, hib, _g in TEAM_METRICS:
+            if lab in fm:
+                avg = fm[lab].abs().mean()
+                meta[lab] = (hib, "{:.1f}%" if "%" in lab else "{:.0f}" if kind == "keep" or avg >= 50
+                             else "{:.2f}" if avg < 5 else "{:.1f}")
+        names = {int(ids[n]): n for n in vals.index}
+    else:
+        names = {}
+    ev, _, info = team_extras(league)
+    if ev is not None:
+        lab_of = {c: (lab, h, f) for lab, c, h, _g, f in EXTRA_METRICS}
+        ev = ev.rename(columns={c: lab_of[c][0] for c in ev})
+        parts.append(ev)
+        for c, (lab, h, f) in lab_of.items():
+            if lab in ev:
+                meta[lab] = (h, f)
+        for k, i in (info or {}).items():
+            names.setdefault(k, i["team"])
+    if not parts:
+        return None, {}
+    m = pd.concat(parts, axis=1)
+    m.index = m.index.astype(int)
+    m["team"] = [names.get(k, str(k)) for k in m.index]
+    return m, meta
+
+
+TEAM_SCATTER_PRESETS = [
+    ("Attack vs defence", "xG", "xG against"),
+    ("Chance quality", "xG", "xG per shot"),
+    ("Finishing vs goalkeeping", "Goals minus xG (non-pen.)", "xG against minus goals conceded"),
+    ("Set pieces", "Set-piece xG for, per match", "Set-piece xG against, per match"),
+    ("Youth and rotation", "Average age, by minutes", "Minutes to U23 players"),
+    ("Stability", "XI continuity (starters kept)", "Core players (80% of XI minutes)"),
+    ("Control vs pressing", "Possession %", "Possession won, final third"),
+    ("Where the shots come from", "Shots from inside the box", "Shots conceded inside the box"),
+]

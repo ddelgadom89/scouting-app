@@ -1273,3 +1273,92 @@ def shot_map(sh, title, subtitle, handle, crest_img=None, accent="#C8102E", kick
     fig.text(0.06, Y(H - 0.22), "Penalties and own goals excluded · Data: FotMob shot map", fontsize=7, color=GREY)
     fig.text(0.94, Y(H - 0.22), handle, fontsize=8, fontweight="bold", color=INK, ha="right")
     return _png(fig, PAPER)
+
+
+def _team_short(name):
+    w = [t for t in str(name).split() if t.upper().strip(".") not in {"FC", "FK", "AC", "AS", "SK", "KS", "CF", "SC",
+                                                                      "1", "AFC", "CFC", "SV", "VFB", "VFL", "TSG"}]
+    n = " ".join(w) or str(name)
+    return n if len(n) <= 16 else w[0]
+
+
+def team_scatter(m, meta, xk, yk, title, league, season, handle, crest, highlight=(), accent=LACC):
+    """Todos los equipos de una liga en dos métricas, con escudos. Los ejes de «menos es mejor» se invierten
+    para que arriba a la derecha sea siempre lo bueno."""
+    d = m[[xk, yk, "team"]].dropna()
+    fig = plt.figure(figsize=(10, 10.6), facecolor=LP)
+    H = 10.6
+    Y = lambda y: 1 - y / H  # noqa: E731
+    fig.text(0.05, Y(0.85), title.upper(), fontsize=40, color=LINK, fontfamily=TITLE_FONT)
+    fig.text(0.05, Y(1.18), f"{league} {season} · {yk} vs {xk} · {len(d)} teams", fontsize=9.5, color=LGREY)
+    ax = fig.add_axes([0.09, 0.1, 0.86, Y(1.55) - 0.1])
+    ax.set_facecolor(LP)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    px = (d[xk].max() - d[xk].min()) * 0.08 or 1
+    py = (d[yk].max() - d[yk].min()) * 0.08 or 1
+    ax.set_xlim(d[xk].min() - px, d[xk].max() + px)
+    ax.set_ylim(d[yk].min() - py, d[yk].max() + py)
+    inv_x, inv_y = not meta[xk][0], not meta[yk][0]
+    if inv_x:
+        ax.invert_xaxis()
+    if inv_y:
+        ax.invert_yaxis()
+    mx, my = d[xk].mean(), d[yk].mean()
+    ax.axvline(mx, color="#9A9DA3", ls=":", lw=1, zorder=1)
+    ax.axhline(my, color="#9A9DA3", ls=":", lw=1, zorder=1)
+    # cuadrante bueno (arriba-derecha en pantalla) sombreado
+    x1 = ax.get_xlim()[1]
+    y1 = ax.get_ylim()[1]
+    ax.add_patch(Rectangle((mx, my), x1 - mx, y1 - my, fc="#F1EFE8", ec="none", zorder=0))
+    fx, fy = meta[xk][1], meta[yk][1]
+    ax.text(x1, my, f"avg {fy.format(my)}", color=LINK, fontsize=8, fontweight="bold", va="bottom", ha="right")
+    ax.text(mx, ax.get_ylim()[0], f" avg {fx.format(mx)}", color=LINK, fontsize=8, fontweight="bold", va="bottom")
+    ax.tick_params(colors=LGREY, labelsize=9, length=0)
+    arrow = lambda inv: "  (lower is better →)" if inv else "  →"  # noqa: E731
+    ax.set_xlabel(xk + arrow(inv_x), color=LINK, fontsize=10, labelpad=8)
+    ax.set_ylabel(yk + arrow(inv_y), color=LINK, fontsize=10, labelpad=8)
+    sx = abs(ax.get_xlim()[1] - ax.get_xlim()[0])
+    sy = abs(ax.get_ylim()[1] - ax.get_ylim()[0])
+    fig.canvas.draw()
+    tr = ax.transAxes.inverted()
+    pts = {tid: tr.transform(ax.transData.transform((r[xk], r[yk]))) for tid, r in d.iterrows()}
+    placed = [(0.8, 1.0, 0.94, 1.0)]  # etiqueta "better on both"
+    for tid, r in d.iterrows():
+        x, y = r[xk], r[yk]
+        hl = tid in highlight
+        img = crest(tid)
+        if img is not None:
+            oi = OffsetImage(np.asarray(img), zoom=(0.36 * 72 / img.size[1]) * (1.25 if hl else 1),
+                             alpha=1 if (hl or not highlight) else 0.45)
+            ax.add_artist(AnnotationBbox(oi, (x, y), frameon=False, zorder=5))
+        else:
+            ax.scatter([x], [y], s=70 if hl else 46, color=accent if hl else LINK, zorder=5, lw=0)
+        if hl:
+            ax.scatter([x], [y], s=1000, facecolor="none", edgecolor=accent, lw=1.6, zorder=6)
+    for tid in sorted(d.index, key=lambda t: (t not in highlight)):
+        name = _team_short(d.at[tid, "team"])
+        fx_, fy_ = pts[tid]
+        w, h = len(name) * 0.0105 + 0.01, 0.024
+        for dx, dy, ha, va in ((0, -0.03, "center", "top"), (0, 0.03, "center", "bottom"),
+                               (0.03, 0, "left", "center"), (-0.03, 0, "right", "center"),
+                               (0, -0.06, "center", "top"), (0, 0.06, "center", "bottom")):
+            tx, ty = fx_ + dx, fy_ + dy
+            x0 = tx - w / 2 if ha == "center" else tx if ha == "left" else tx - w
+            y0 = ty - h if va == "top" else ty if va == "bottom" else ty - h / 2
+            box = (x0, x0 + w, y0, y0 + h)
+            clash = any(box[0] < b[1] and box[1] > b[0] and box[2] < b[3] and box[3] > b[2] for b in placed)
+            dots = any(box[0] < px_ < box[1] and box[2] < py_ < box[3] for k, (px_, py_) in pts.items() if k != tid)
+            if not clash and not dots:
+                break
+        placed.append(box)
+        hl = tid in highlight
+        ax.text(tx, ty, name, transform=ax.transAxes, fontsize=7.4, ha=ha, va=va,
+                color=accent if hl else LINK, fontweight="bold", zorder=7)
+    ax.text(x1, y1, "BETTER ON BOTH ", ha="right", va="top", fontsize=7.5, fontweight="bold",
+            color=LP, bbox=dict(boxstyle="round,pad=0.35", fc=accent, ec="none"), zorder=8)
+    fig.text(0.05, 0.03, "Dotted lines: league average. Shaded area: better than average on both. "
+             "Axes where lower is better are flipped.", fontsize=7.5, color=LGREY)
+    fig.text(0.05, 0.014, f"Data: {MODE['source']} · Made with Python & matplotlib", fontsize=7.5, color=LGREY)
+    fig.text(0.96, 0.018, handle, fontsize=8.5, color=LINK, ha="right", fontweight="bold")
+    return _png(fig, LP)
