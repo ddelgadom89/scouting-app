@@ -544,7 +544,7 @@ with tabT:
     if sq is not None:
         st.subheader("Plantilla y necesidades")
         fs = fi.get("form_share")
-        note = f"{fs:.0%} of games" if fs and fs == fs and fi.get("formation") in T.SHAPES else "assumed shape"
+        note = f"{fs:.0%} of games" if fs and fs == fs else "assumed shape"
         st.markdown(T.squad_sheet(sq, fm_team or team_col, league, note, acc_t), unsafe_allow_html=True)
         st.write("")
         order = [n["pool"] for n in sq["needs"]] + [p_ for p_ in pools if p_ not in {n["pool"] for n in sq["needs"]}]

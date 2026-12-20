@@ -677,7 +677,49 @@ POS_ES = {"GK": "Portero", "CB": "Central", "FB": "Lateral", "DM": "Pivote", "CA
 
 def _surname(n):
     p = str(n).split()
-    return p[-1] if len(p) > 1 and len(n) > 13 else str(n)
+    return p[-1] if len(p) > 1 and len(n) > 10 else str(n)
+
+
+def _xi_from_lineups(league, tid, form, team):
+    """Once tipo con las alineaciones reales: en cada casilla de FotMob (fila*10+columna) el que más veces la ocupó
+    en ese dibujo. -> [dict(pool, x, y, starter uid, backup uid)] o None."""
+    cfg = D.LEAGUES.get(league, {})
+    if not cfg.get("lineups"):
+        return None
+    lu = D._read(f"{cfg['lineups']}/lineups.csv")
+    if lu is None or "position_id" not in lu:
+        return None
+    lu = lu[(lu["league"] == cfg["lkey"]) & (lu["team_id"] == tid)].dropna(subset=["position_id", "player_id"])
+    if lu.empty or not (lu["formation"] == form).any():
+        return None
+    lu = lu.assign(uid=league + ":" + lu["player_id"].astype(int).astype(str), pos=lu["position_id"].astype(int),
+                   w=np.where(lu["formation"] == form, 1.0, 0.5))  # en otros dibujos, misma casilla: medio voto
+    slots = list(dict.fromkeys(lu.loc[lu["formation"] == form, "pos"]))
+    lu = lu[lu["uid"].isin(team.index)]
+    cnt = lu[lu["pos"].isin(slots)].groupby(["pos", "uid"]).agg(n=("w", "sum"), m=("minutes", "sum")).reset_index()
+    cnt = cnt.sort_values(["n", "m"], ascending=False)
+    used, start = set(), {}
+    for _, r in cnt.iterrows():  # reparto voraz: cada casilla y cada jugador una sola vez
+        if r["pos"] not in start and r["uid"] not in used:
+            start[r["pos"]] = r["uid"]
+            used.add(r["uid"])
+    out = []
+    for pos in sorted(slots):
+        role = D.role_of(pos)
+        pool = {"CM": "CAM", "AM": "CAM"}.get(role, role)
+        if pool is None:
+            continue
+        row, col = divmod(pos, 10)
+        stu = start.get(pos)
+        if stu is None:  # su habitual ya está en otra casilla: el de esa posición con más minutos libre
+            pl = team[(team["pool"] == pool) & (~team.index.isin(used))].sort_values("minutes", ascending=False)
+            stu = pl.index[0] if len(pl) else None
+            if stu is not None:
+                used.add(stu)
+        bk = cnt[(cnt["pos"] == pos) & (~cnt["uid"].isin(used))]
+        out.append(dict(pool=pool, x=50 if row <= 1 else 8 + (8 - min(max(col, 2), 8)) / 6 * 84, y=6 + (row - 1) / 10 * 82,
+                        starter=stu, backup=bk["uid"].iloc[0] if len(bk) else None))
+    return out if len(out) >= 10 else None
 
 
 def squad_needs(df, league, tid, minmin, formation=None):
@@ -685,11 +727,10 @@ def squad_needs(df, league, tid, minmin, formation=None):
     team = df[(df["league"] == league) & (df["team_id"] == tid)]
     if team.empty:
         return None
-    form = formation if formation in SHAPES else "4-2-3-1"
-    shape = SHAPES[form]
-    # rating y puesto en la liga de cada jugador del equipo (solo con minutos suficientes)
+    form = formation or "4-2-3-1"
+    # rating y puesto en la liga de cada jugador del equipo (en su propia posición)
     info = {}
-    for pool in {p for p, *_ in shape}:
+    for pool in D.POOL_LABEL:
         lp = D.league_pool(df, league, pool, minmin)
         if len(lp) < 6:
             continue
@@ -697,72 +738,81 @@ def squad_needs(df, league, tid, minmin, formation=None):
         zr = zr if isinstance(zr, pd.Series) else zr.iloc[:, 0]
         rk = zr.rank(ascending=False, method="min")
         for u in team.index.intersection(lp.index):
-            info[u] = dict(zr=float(zr[u]), rank=int(rk[u]), n=len(lp), pct=float((len(lp) - rk[u]) / max(len(lp) - 1, 1)))
-    tv, tr, _ = team_extras(league)
+            info[u] = dict(zr=float(zr[u]), rank=int(rk[u]), n=len(lp), pool=pool,
+                           pct=float((len(lp) - rk[u]) / max(len(lp) - 1, 1)))
+    # 1) once real de las alineaciones; 2) si no hay, plantilla del dibujo + minutos por posición
+    xi = _xi_from_lineups(league, tid, form, team)
+    source = "lineups"
+    if xi is None:
+        source = "minutes"
+        shape = SHAPES.get(form, SHAPES["4-2-3-1"])
+        form = form if form in SHAPES else "4-2-3-1"
+        xi, used = [], set()
+        for pool, x, y in shape:
+            pl = team[(team["pool"] == pool) & (~team.index.isin(used))].sort_values("minutes", ascending=False)
+            stu = pl.index[0] if len(pl) else None
+            if stu is not None:
+                used.add(stu)
+            xi.append(dict(pool=pool, x=x, y=y, starter=stu, backup=None))
+    used = {s_["starter"] for s_ in xi if s_["starter"]}
+    taken = set()
+    for s_ in xi:  # suplente: el de la casilla, o el jugador de esa posición con más minutos que no es titular
+        if s_["backup"] in taken or s_["backup"] not in team.index:
+            s_["backup"] = None
+        if s_["backup"] is None:
+            pl = team[(team["pool"] == s_["pool"]) & (~team.index.isin(used | taken))].sort_values(
+                "minutes", ascending=False)
+            s_["backup"] = pl.index[0] if len(pl) else None
+        if s_["backup"] is not None:
+            taken.add(s_["backup"])
+    pinfo = lambda u: None if u is None or u not in team.index else dict(  # noqa: E731
+        name=team.at[u, "player"], age=team.at[u, "age"], minutes=team.at[u, "minutes"], **info.get(u, {}))
+    slots = [dict(pool=s_["pool"], x=s_["x"], y=s_["y"], starter=pinfo(s_["starter"]), backup=pinfo(s_["backup"]))
+             for s_ in xi]
     tm, _meta = team_matrix(league)
     weak_att = weak_def = 0.0
     if tm is not None and tid in tm.index:
-        for lab, inv, attr in (("xG", False, "att"), ("xG against", True, "def")):
-            if lab in tm:
-                r_ = tm[lab].rank(ascending=inv)[tid] if not inv else tm[lab].rank(ascending=True)[tid]
-                n_ = tm[lab].notna().sum()
-                frac = (r_ - 1) / max(n_ - 1, 1)  # 0 = mejor
-                frac = 1 - frac if not inv else frac
-                if attr == "att":
-                    weak_att = frac
-                else:
-                    weak_def = frac
-    slots, needs = [], []
-    for pool in dict.fromkeys(p for p, *_ in shape):
-        k = sum(1 for p, *_ in shape if p == pool)
-        pl = team[team["pool"] == pool].sort_values("minutes", ascending=False)
-        starters, rest = pl.iloc[:k], pl.iloc[k:]
-        backup = rest.iloc[0] if len(rest) else None
-        st_rows = [r for _, r in starters.iterrows()]
-        pts = [(x, y) for p, x, y in shape if p == pool]
-        for i, (x, y) in enumerate(pts):
-            s_ = st_rows[i] if i < len(st_rows) else None
-            b_ = None
-            if s_ is not None and i == 0 and backup is not None:
-                b_ = backup
-            elif i > 0 and len(rest) > i:
-                b_ = rest.iloc[i]
-            slots.append(dict(pool=pool, x=x, y=y,
-                              starter=None if s_ is None else dict(name=s_["player"], age=s_["age"],
-                                                                   minutes=s_["minutes"], **info.get(s_.name, {})),
-                              backup=None if b_ is None else dict(name=b_["player"], age=b_["age"],
-                                                                  minutes=b_["minutes"], **info.get(b_.name, {}))))
-        # urgencia del puesto: el titular más flojo, la profundidad, la edad y lo que le falta al equipo
-        rated = [info[r.name] for r in st_rows if r.name in info]
+        if "xG" in tm:
+            weak_att = 1 - (tm["xG"].rank()[tid] - 1) / max(tm["xG"].notna().sum() - 1, 1)
+        if "xG against" in tm:
+            weak_def = (tm["xG against"].rank()[tid] - 1) / max(tm["xG against"].notna().sum() - 1, 1)
+    needs = []
+    for pool in dict.fromkeys(s_["pool"] for s_ in xi):
+        st_u = [s_["starter"] for s_ in xi if s_["pool"] == pool]
+        k = len(st_u)
+        st_u = [u for u in st_u if u is not None and u in team.index]
         reasons = []
-        if len(st_rows) < k:
-            weak, reasons = 1.0, [f"Only {len(st_rows)} of {k} starting spots covered"]
-            worst = None
+        rated = [(u, info[u]) for u in st_u if u in info]
+        worst = None
+        if len(st_u) < k:
+            weak = 1.0
+            reasons.append(f"Only {len(st_u)} of {k} starting spots covered")
         elif rated:
-            worst = min(rated, key=lambda d: d["zr"])
+            wu, worst = min(rated, key=lambda t: t[1]["zr"])
             weak = 1 - worst["pct"]
-            wname = next(r["player"] for r in st_rows if r.name in info and info[r.name] is worst)
-            reasons.append(f"{wname}: {worst['rank']}º of {worst['n']} {D.POOL_SHORT[pool]} (rating {worst['zr']:.0f})")
+            reasons.append(f"{team.at[wu, 'player']}: {worst['rank']}º of {worst['n']} "
+                           f"{D.POOL_SHORT[worst['pool']]} (rating {worst['zr']:.0f})")
         else:
-            worst, weak = None, 0.7
+            weak = 0.7
             reasons.append("Starters below the minutes threshold")
-        deep = rest[rest["minutes"] >= 270]
+        bks = [s_["backup"] for s_ in xi if s_["pool"] == pool and s_["backup"] is not None]
+        bks = [u for u in bks if team.at[u, "minutes"] >= 270]
         if pool == "GK":  # los porteros apenas rotan: no penalizar la falta de suplente con minutos
             depth = 0.3
-        elif deep.empty:
+        elif not bks:
             depth = 1.0
             reasons.append("No backup with minutes")
         else:
-            bi = info.get(deep.index[0])
+            bi = info.get(bks[0])
             depth = 1 - bi["pct"] if bi else 0.6
             if bi and bi["pct"] < 0.35:
-                reasons.append(f"Backup {deep.iloc[0]['player']} rated {bi['zr']:.0f}")
-        ages = [r["age"] for r in st_rows if pd.notna(r["age"])]
+                reasons.append(f"Backup {team.at[bks[0], 'player']} rated {bi['zr']:.0f}")
+        ages = [team.at[u, "age"] for u in st_u if pd.notna(team.at[u, "age"])]
         old = max(ages) if ages else 0
         agef = 1.0 if old >= 32 else 0.5 if old >= 30 else 0.0
         if agef:
             reasons.append(f"Starter aged {old:.0f}")
-        teamf = weak_att if pool in ("ST", "W", "CAM") else weak_def if pool in ("GK", "CB", "DM", "FB") else 0
+        teamf = weak_att if pool in ("ST", "W", "CAM") else weak_def
         if teamf >= 0.6:
             reasons.append("Team in the bottom third for " + ("xG" if pool in ("ST", "W", "CAM") else "xG against"))
         score = 100 * (0.5 * weak + 0.25 * depth + 0.12 * agef + 0.13 * teamf)
@@ -772,7 +822,7 @@ def squad_needs(df, league, tid, minmin, formation=None):
     for i, n_ in enumerate(needs):
         n_["tag"] = ("Most urgent" if i == 0 and n_["score"] >= 40 else
                      "Needed" if i <= 2 and n_["score"] >= 45 else "Watch" if n_["score"] >= 38 else "Covered")
-    return dict(formation=form, slots=slots, needs=needs)
+    return dict(formation=form, slots=slots, needs=needs, source=source)
 
 
 def squad_sheet(m, team, league, form_note, accent):
@@ -836,4 +886,5 @@ Under each name: next in line. <span style="color:{accent}">●</span> position 
 </div>
 <div style="margin-top:18px; padding-top:10px; border-top:1px solid {INK}; font-size:11.5px; color:{MUTED2}">
 Urgency (0–100) mixes the weakest starter's league rank (50%), the quality of the next in line (25%), the starter's
-age (12%) and the team's xG / xG against (13%). Starters: players with most minutes in that position.</div></div>"""
+age (12%) and the team's xG / xG against (13%). {"Starting XI: who started most often in each spot of that shape."
+if m.get("source") == "lineups" else "Starting XI: players with most minutes in each position."}</div></div>"""
