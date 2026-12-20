@@ -480,3 +480,112 @@ def needs_sheet(active, pool, accent):
                    f'border-bottom:1px solid {INK}">What they ask of {D.POOL_SHORT[pool]}</div>{rows}'
                    f'<div style="font-size:11.5px; color:{MUTED2}; margin-top:10px">Weight = how far above the league '
                    f'median the team is in that trait. Only traits above the median count.</div></div>')
+
+
+# ---------------------------------------------------------------------------
+# Datos extra por equipo a partir de los CSV que ya genera el repo: tiros, alineaciones y posiciones
+# (etiqueta, columna, ¿más alto = mejor?, grupo, formato)
+EXTRA_METRICS = [
+    ("xG per shot", "xg_shot", True, "Shot quality", "{:.3f}"),
+    ("xG per shot against", "xg_shot_a", False, "Shot quality", "{:.3f}"),
+    ("Shots from inside the box", "box_share", True, "Shot quality", "{:.0f}%"),
+    ("Shots conceded inside the box", "box_share_a", False, "Shot quality", "{:.0f}%"),
+    ("Set-piece xG for, per match", "sp_xg", True, "Shot quality", "{:.2f}"),
+    ("Set-piece xG against, per match", "sp_xg_a", False, "Shot quality", "{:.2f}"),
+    ("Goals minus xG (non-pen.)", "g_xg", True, "Finishing & goalkeeping", "{:+.1f}"),
+    ("xG against minus goals conceded", "xga_g", True, "Finishing & goalkeeping", "{:+.1f}"),
+    ("XI continuity (starters kept)", "cont", True, "Squad", "{:.1f}"),
+    ("Core players (80% of XI minutes)", "core", False, "Squad", "{:.0f}"),
+    ("Average age, by minutes", "age_w", False, "Squad", "{:.1f}"),
+    ("Minutes to U23 players", "u23", True, "Squad", "{:.0f}%"),
+]
+EXTRA_NOTE = {"Average age, by minutes": "1º = youngest", "Core players (80% of XI minutes)": "1º = fewest"}
+
+
+def team_extras(league):
+    """-> (vals, ranks, info) por team_id, o (None, None, None) si no hay alineaciones/tiros."""
+    cfg = D.LEAGUES.get(league, {})
+    if not cfg.get("lineups"):
+        return None, None, None
+    out, info = {}, {}
+    lu = D._read(f"{cfg['lineups']}/lineups.csv")
+    if lu is not None and "league" in lu:
+        lu = lu[lu["league"] == cfg["lkey"]].dropna(subset=["team_id", "player_id"]).copy()
+        lu["team_id"] = lu["team_id"].astype(int)
+        lu["player_id"] = lu["player_id"].astype(int)
+        lu["minutes"] = pd.to_numeric(lu["minutes"], errors="coerce").fillna(0)
+        lu["date"] = pd.to_datetime(lu["date"], errors="coerce")
+        pos = D._read(cfg.get("positions"))
+        if pos is not None and "birth_date" in pos:
+            bd = pos.drop_duplicates("player_id").set_index("player_id")["birth_date"]
+            lu["age"] = (lu["date"] - pd.to_datetime(lu["player_id"].map(bd), errors="coerce")).dt.days / 365.25
+        for tid, g in lu.groupby("team_id"):
+            r = {}
+            mins = g.groupby("player_id")["minutes"].sum().sort_values(ascending=False)
+            r["core"] = int((mins.cumsum() / mins.sum() < 0.8).sum() + 1) if mins.sum() else np.nan
+            xi = [set(x["player_id"]) for _, x in g.sort_values("date").groupby("match_id", sort=False)]
+            r["cont"] = np.mean([len(a & b) for a, b in zip(xi, xi[1:])]) if len(xi) > 1 else np.nan
+            if "age" in g and g["age"].notna().sum() > len(g) * 0.6:
+                ga = g.dropna(subset=["age"])
+                r["age_w"] = np.average(ga["age"], weights=ga["minutes"].clip(lower=1))
+                r["u23"] = ga.loc[ga["age"] < 23, "minutes"].sum() / ga["minutes"].sum() * 100
+            out[tid] = r
+            fm = g["formation"].dropna().value_counts() if "formation" in g else pd.Series(dtype=int)
+            info[tid] = dict(team=g["team"].iloc[0], matches=g["match_id"].nunique(),
+                             formation=fm.index[0] if len(fm) else "",
+                             form_share=fm.iloc[0] / fm.sum() if len(fm) else np.nan)
+    sh = D.load_shots(league)
+    if sh is not None:
+        sh = sh.dropna(subset=["team_id"]).copy()
+        sh["team_id"] = sh["team_id"].astype(int)
+        sh["box"] = (sh["x"] >= 105 - 16.5) & sh["y"].between(34 - 20.16, 34 + 20.16)
+        npn = sh[~sh["penalty"]]
+        for tid in set(sh["team_id"]) | set(sh["opp_id"].dropna().astype(int)):
+            f, a = npn[npn["team_id"] == tid], npn[npn["opp_id"] == tid]
+            m = sh.loc[(sh["team_id"] == tid) | (sh["opp_id"] == tid), "match_id"].nunique() or np.nan
+            r = out.setdefault(tid, {})
+            r["xg_shot"] = f["xg"].mean() if len(f) else np.nan
+            r["xg_shot_a"] = a["xg"].mean() if len(a) else np.nan
+            r["box_share"] = f["box"].mean() * 100 if len(f) else np.nan
+            r["box_share_a"] = a["box"].mean() * 100 if len(a) else np.nan
+            r["sp_xg"] = f.loc[f["set_piece"], "xg"].sum() / m
+            r["sp_xg_a"] = a.loc[a["set_piece"], "xg"].sum() / m
+            r["g_xg"] = f["goal"].sum() - f["xg"].sum()
+            r["xga_g"] = a["xg"].sum() - a["goal"].sum()
+    if not out:
+        return None, None, None
+    vals = pd.DataFrame(out).T
+    vals = vals[[c for _, c, *_ in EXTRA_METRICS if c in vals and vals[c].notna().sum() >= 3]]
+    hib = {c: h for _, c, h, *_ in EXTRA_METRICS}
+    ranks = pd.DataFrame({c: vals[c].rank(ascending=not hib[c], method="min") for c in vals})
+    return vals, ranks, info
+
+
+def extras_sheet(vals, ranks, info, tid, accent):
+    """Segunda hoja del equipo (mismo estilo): calidad de tiro, definición/portería y plantilla."""
+    if vals is None or tid not in vals.index:
+        return ""
+    n = int(vals.notna().any(axis=1).sum())
+    cols, last = {"Shot quality": "", "Finishing & goalkeeping": "", "Squad": ""}, None
+    for lab, c, _, grp, fmt in EXTRA_METRICS:
+        if c not in vals or pd.isna(vals.at[tid, c]):
+            continue
+        nn = int(vals[c].notna().sum())
+        lab2 = f"{lab} ({EXTRA_NOTE[lab]})" if lab in EXTRA_NOTE else lab
+        cols[grp] += _rank_row(lab2, ranks.at[tid, c], nn, accent, fmt.format(vals.at[tid, c]),
+                               fmt.format(vals[c].mean()))
+    i = (info or {}).get(tid, {})
+    head = ""
+    if i.get("formation"):
+        head = (f'<div class="row" style="justify-content:space-between"><span>Most used formation</span>'
+                f'<b>{html.escape(str(i["formation"]))} <span style="color:{MUTED2}; font-weight:400">'
+                f'· {i["form_share"]:.0%} of {i["matches"]} games</span></b></div>')
+    blocks = "".join(f'<div><div class="k" style="margin-bottom:2px">{g}</div>{(head if g == "Squad" else "") + b}</div>'
+                     for g, b in cols.items() if b)
+    return _CSS + f"""<div class="tm" style="margin-top:14px">
+<div class="k" style="padding-bottom:12px; border-bottom:1px solid {INK}">Shots, finishing & squad · from match data</div>
+<div class="g2" style="padding-top:18px">{blocks}</div>
+<div style="margin-top:22px; padding-top:10px; border-top:1px solid {INK}; font-size:11.5px; color:{MUTED2}">
+Non-penalty shots. Goals minus xG over the season: + means finishing above the chances. xG against minus goals
+conceded: + means conceding less than expected (goalkeeping, luck). Continuity: starters kept from the previous game.
+Squad figures use starting XIs only.</div></div>"""

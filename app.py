@@ -487,6 +487,9 @@ with tabT:
                                              "hollow = bottom third.")
     st.markdown(T.team_sheet(sty, team_col, league, logo, source, vals, ranks, fm_metrics_team, acc_t, note),
                 unsafe_allow_html=True)
+    ex_v, ex_r, ex_i = T.team_extras(league)
+    if tid is not None and ex_v is not None:
+        st.markdown(T.extras_sheet(ex_v, ex_r, ex_i, int(tid), acc_t), unsafe_allow_html=True)
     st.write("")
 
     shots_lg = D.load_shots(league)
