@@ -157,6 +157,24 @@ def _read(url):
     return None if df is None else df.copy()
 
 
+def _read_full(url):
+    """Lee un *_latest.csv; si FotMob devolvió una foto incompleta (minutos a 0, p. ej. en el parón),
+    usa la última foto completa del *_history.csv del mismo repo."""
+    df = _read(url)
+    if df is None or "minutes" not in df or pd.to_numeric(df["minutes"], errors="coerce").fillna(0).sum() > 0 \
+            or "_latest" not in str(url):
+        return df
+    hist = _read(str(url).replace("_latest", "_history"))
+    if hist is None or "fecha" not in hist or "minutes" not in hist:
+        return df
+    ok = hist.groupby("fecha")["minutes"].apply(lambda m: pd.to_numeric(m, errors="coerce").fillna(0).sum() > 0)
+    ok = ok[ok]
+    if ok.empty:
+        return df
+    snap = hist[hist["fecha"] == ok.index.max()].dropna(axis=1, how="all").copy()
+    return snap
+
+
 def _read_raw(url):
     if not url:
         return None
@@ -201,7 +219,7 @@ def season_of(date):
 
 def load_league(name, cfg):
     """-> (jugadores de campo, porteros) con columnas comunes y métricas."""
-    frames = [f for f in (_read(u) for u in cfg["files"]) if f is not None]
+    frames = [f for f in (_read_full(u) for u in cfg["files"]) if f is not None]
     if not frames:
         return None, None
     raw = frames[0]
