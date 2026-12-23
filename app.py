@@ -523,6 +523,18 @@ with tabT:
                            "image/png", key="dl_tsc")
 
     sff = SF.team_frame(league)
+    if sff is not None and len(sff) >= 6:
+        st.subheader("Estilo de todos los equipos")
+        mk = st.radio("Mapa", list(SF.MAPS), format_func=lambda k: SF.MAPS[k]["es"], horizontal=True, key="sf_map")
+        sseason0 = df.loc[df["league"] == league, "season"].dropna()
+        hl_map = [int(tid)] if tid is not None else []
+        png_sm = SF.map_scatter(sff, mk, league, sseason0.iloc[0] if len(sseason0) else "", handle, crest, hl_map, acc_t)
+        if png_sm is not None:
+            st.image(png_sm, width="stretch")
+            st.download_button("Descargar mapa", png_sm, f"{mk}_{league}.png".replace(" ", "_"), "image/png",
+                               key="dl_sm")
+        else:
+            st.caption("No hay datos suficientes para este mapa en esta liga.")
     if sff is not None and len(sff) >= 6 and tid is not None and int(tid) in sff.index:
         st.subheader("Filtros de estilo")
         sc1, sc2 = st.columns([2, 3])

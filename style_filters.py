@@ -229,3 +229,72 @@ def map_png(f, league, season, handle, highlight=None, accent="#C8102E"):
     ax.text(0.6, H - 0.3, f"Data: {C.MODE.get('source', 'FotMob')} · thresholds relative to the league · "
             "Made with Python & matplotlib", fontsize=8, color=MUT)
     return _save(fig)
+
+
+# ---------------------------------------------------------------------------
+# Mapas de estilo: dos ejes compuestos (z-scores dentro de la liga) y los equipos con su escudo
+def _z(s):
+    s = pd.to_numeric(s, errors="coerce")
+    sd = s.std()
+    return (s - s.mean()) / sd if sd and sd == sd else s * 0
+
+
+def _axis(f, parts):
+    """parts: [(columna, peso)] (peso negativo = al revés). Media ponderada de z-scores, escala 50 ± 15·z."""
+    acc, w = 0, 0
+    for col, wt in parts:
+        if col in f and f[col].notna().sum() >= 4:
+            acc = acc + _z(f[col]).fillna(0) * wt
+            w += abs(wt)
+    return None if not w else 50 + 15 * acc / w
+
+
+MAPS = {
+    "Style map": dict(
+        es="Mapa de estilo: balón y presión",
+        x=[("Possession %", 1), ("Accurate passes", 1), ("Long-ball share", -1)],
+        y=[("High regains, adj.", 1), ("Def. actions, adj.", 0.5)],
+        xl="←  Direct, without the ball                              Ball control  →",
+        yl="←  Deep block                              High press  →",
+        quad=("Direct & aggressive", "Dominant: control + press", "Reactive: low block", "Patient control, no press"),
+        note="X: possession, accurate passes and short build-up. Y: regains in the final third and defensive actions, "
+             "both adjusted for the opponent's possession."),
+    "Attack map": dict(
+        es="Mapa de ataque: cómo progresan",
+        x=[("Long-ball share", -1), ("Accurate passes", 0.5)],
+        y=[("Accurate crosses", 1), ("Shots from inside the box", -0.5)],
+        xl="←  Long and direct                              Short build-up  →",
+        yl="←  Through the middle                              Wide, crossing  →",
+        quad=("Direct & wide", "Short build-up, wide finish", "Direct & central", "Short & central combination"),
+        note="X: share of long balls (inverted) and pass volume. Y: accurate crosses per game and, inverted, "
+             "share of shots from inside the box."),
+}
+
+
+def map_frame(f, key):
+    g = f.copy()
+    if "Possession %" in g:
+        opp = (100 - g["Possession %"]).clip(lower=20) / 50  # 1 = rival con la mitad del balón
+        if "Possession won, final third" in g:
+            g["High regains, adj."] = g["Possession won, final third"] / opp
+        if "Tackles + interceptions" in g:
+            g["Def. actions, adj."] = g["Tackles + interceptions"] / opp
+    spec = MAPS[key]
+    x, y = _axis(g, spec["x"]), _axis(g, spec["y"])
+    if x is None or y is None:
+        return None
+    out = pd.DataFrame({"X": x, "Y": y, "team": g["team"]})
+    return out.dropna()
+
+
+def map_scatter(f, key, league, season, handle, crest, highlight=(), accent="#C8102E"):
+    d = map_frame(f, key)
+    if d is None or len(d) < 4:
+        return None
+    spec = MAPS[key]
+    meta = {"X": (True, "{:.0f}"), "Y": (True, "{:.0f}")}
+    title = {"Style map": "HOW EACH TEAM PLAYS", "Attack map": "HOW EACH TEAM ATTACKS"}[key]
+    return C.team_scatter(d, meta, "X", "Y", title, league, season, handle, crest, highlight, accent,
+                          quadrants=spec["quad"], subtitle=f"{league} {season} · {len(d)} teams · "
+                          "positions relative to the league (centre = league average)",
+                          footer=spec["note"], axis_labels=(spec["xl"], spec["yl"]))

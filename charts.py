@@ -1282,7 +1282,9 @@ def _team_short(name):
     return n if len(n) <= 16 else w[0]
 
 
-def team_scatter(m, meta, xk, yk, title, league, season, handle, crest, highlight=(), accent=LACC):
+def team_scatter(m, meta, xk, yk, title, league, season, handle, crest, highlight=(), accent=LACC,
+                 quadrants=None, subtitle=None, footer=None, axis_labels=None):
+    """quadrants: (arriba-izq, arriba-der, abajo-izq, abajo-der) para un mapa de estilos (sin «better on both»)."""
     """Todos los equipos de una liga en dos métricas, con escudos. Los ejes de «menos es mejor» se invierten
     para que arriba a la derecha sea siempre lo bueno."""
     d = m[[xk, yk, "team"]].dropna()
@@ -1290,7 +1292,8 @@ def team_scatter(m, meta, xk, yk, title, league, season, handle, crest, highligh
     H = 10.6
     Y = lambda y: 1 - y / H  # noqa: E731
     fig.text(0.05, Y(0.85), title.upper(), fontsize=40, color=LINK, fontfamily=TITLE_FONT)
-    fig.text(0.05, Y(1.18), f"{league} {season} · {yk} vs {xk} · {len(d)} teams", fontsize=9.5, color=LGREY)
+    fig.text(0.05, Y(1.18), subtitle or f"{league} {season} · {yk} vs {xk} · {len(d)} teams", fontsize=9.5,
+             color=LGREY)
     ax = fig.add_axes([0.09, 0.1, 0.86, Y(1.55) - 0.1])
     ax.set_facecolor(LP)
     for s in ax.spines.values():
@@ -1310,20 +1313,32 @@ def team_scatter(m, meta, xk, yk, title, league, season, handle, crest, highligh
     # cuadrante bueno (arriba-derecha en pantalla) sombreado
     x1 = ax.get_xlim()[1]
     y1 = ax.get_ylim()[1]
-    ax.add_patch(Rectangle((mx, my), x1 - mx, y1 - my, fc="#F1EFE8", ec="none", zorder=0))
     fx, fy = meta[xk][1], meta[yk][1]
-    ax.text(x1, my, f"avg {fy.format(my)}", color=LINK, fontsize=8, fontweight="bold", va="bottom", ha="right")
-    ax.text(mx, ax.get_ylim()[0], f" avg {fx.format(mx)}", color=LINK, fontsize=8, fontweight="bold", va="bottom")
+    x0_, y0_ = ax.get_xlim()[0], ax.get_ylim()[0]
+    if quadrants is None:
+        ax.add_patch(Rectangle((mx, my), x1 - mx, y1 - my, fc="#F1EFE8", ec="none", zorder=0))
+        ax.text(x1, my, f"avg {fy.format(my)}", color=LINK, fontsize=8, fontweight="bold", va="bottom", ha="right")
+        ax.text(mx, y0_, f" avg {fx.format(mx)}", color=LINK, fontsize=8, fontweight="bold", va="bottom")
+    else:
+        for (qx, qy, ha, va), lab in zip(((x0_, y1, "left", "top"), (x1, y1, "right", "top"),
+                                          (x0_, y0_, "left", "bottom"), (x1, y0_, "right", "bottom")), quadrants):
+            ax.text(qx, qy, lab.upper(), ha=ha, va=va, fontsize=8, fontweight="bold",
+                    color=LGREY, zorder=8)
     ax.tick_params(colors=LGREY, labelsize=9, length=0)
     arrow = lambda inv: "  (lower is better →)" if inv else "  →"  # noqa: E731
-    ax.set_xlabel(xk + arrow(inv_x), color=LINK, fontsize=10, labelpad=8)
-    ax.set_ylabel(yk + arrow(inv_y), color=LINK, fontsize=10, labelpad=8)
+    ax.set_xlabel(axis_labels[0] if axis_labels else xk + arrow(inv_x), color=LINK, fontsize=10, labelpad=8)
+    ax.set_ylabel(axis_labels[1] if axis_labels else yk + arrow(inv_y), color=LINK, fontsize=10, labelpad=8)
+    if quadrants is not None:
+        ax.set_xticks([])
+        ax.set_yticks([])
     sx = abs(ax.get_xlim()[1] - ax.get_xlim()[0])
     sy = abs(ax.get_ylim()[1] - ax.get_ylim()[0])
     fig.canvas.draw()
     tr = ax.transAxes.inverted()
     pts = {tid: tr.transform(ax.transData.transform((r[xk], r[yk]))) for tid, r in d.iterrows()}
     placed = [(0.8, 1.0, 0.94, 1.0)]  # etiqueta "better on both"
+    if quadrants is not None:
+        placed = [(0, 0.3, 0.96, 1.0), (0.7, 1.0, 0.96, 1.0), (0, 0.3, 0, 0.04), (0.7, 1.0, 0, 0.04)]
     for tid, r in d.iterrows():
         x, y = r[xk], r[yk]
         hl = tid in highlight
@@ -1355,10 +1370,11 @@ def team_scatter(m, meta, xk, yk, title, league, season, handle, crest, highligh
         hl = tid in highlight
         ax.text(tx, ty, name, transform=ax.transAxes, fontsize=7.4, ha=ha, va=va,
                 color=accent if hl else LINK, fontweight="bold", zorder=7)
-    ax.text(x1, y1, "BETTER ON BOTH ", ha="right", va="top", fontsize=7.5, fontweight="bold",
-            color=LP, bbox=dict(boxstyle="round,pad=0.35", fc=accent, ec="none"), zorder=8)
-    fig.text(0.05, 0.03, "Dotted lines: league average. Shaded area: better than average on both. "
-             "Axes where lower is better are flipped.", fontsize=7.5, color=LGREY)
+    if quadrants is None:
+        ax.text(x1, y1, "BETTER ON BOTH ", ha="right", va="top", fontsize=7.5, fontweight="bold",
+                color=LP, bbox=dict(boxstyle="round,pad=0.35", fc=accent, ec="none"), zorder=8)
+    fig.text(0.05, 0.03, footer or ("Dotted lines: league average. Shaded area: better than average on both. "
+                                    "Axes where lower is better are flipped."), fontsize=7.5, color=LGREY)
     fig.text(0.05, 0.014, f"Data: {MODE['source']} · Made with Python & matplotlib", fontsize=7.5, color=LGREY)
     fig.text(0.96, 0.018, handle, fontsize=8.5, color=LINK, ha="right", fontweight="bold")
     return _png(fig, LP)
