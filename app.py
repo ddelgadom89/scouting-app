@@ -19,6 +19,7 @@ import wy
 import csvmode
 import teams as T
 import sheet as SH
+import style_filters as SF
 
 # Streamlit Cloud a veces conserva en memoria módulos antiguos tras subir archivos: recargarlos siempre
 D = importlib.reload(D)
@@ -27,6 +28,7 @@ wy = importlib.reload(wy)
 csvmode = importlib.reload(csvmode)
 T = importlib.reload(T)
 SH = importlib.reload(SH)
+SF = importlib.reload(SF)
 
 st.set_page_config(page_title="Scouting", page_icon="⚽", layout="wide")
 st.markdown("<style>.block-container{padding-top:2rem;max-width:1150px}</style>", unsafe_allow_html=True)
@@ -519,6 +521,30 @@ with tabT:
         st.image(png_t, width="stretch")
         st.download_button("Descargar gráfico de equipos", png_t, f"{ttitle}_{league}.png".replace(" ", "_"),
                            "image/png", key="dl_tsc")
+
+    sff = SF.team_frame(league)
+    if sff is not None and len(sff) >= 6 and tid is not None and int(tid) in sff.index:
+        st.subheader("Filtros de estilo")
+        sc1, sc2 = st.columns([2, 3])
+        sty_pick = sc1.selectbox("Estilo", list(SF.STYLES), format_func=lambda k: SF.STYLES[k]["es"], key="sf_style",
+                                 help="3 filtros por estilo. Los umbrales son percentiles de la propia liga, así que "
+                                      "valen igual en cualquier liga.")
+        lm_ = SF.league_map(sff)
+        nf_ = lm_.attrs["n"][sty_pick]
+        fits = lm_.index[lm_[sty_pick] == nf_].tolist()
+        sc2.caption(f"Cumplen los {nf_} filtros en la liga: {', '.join(fits) if fits else 'ninguno'}"
+                    + ("" if nf_ == 3 else " · esta liga no tiene mapa de tiros, así que un filtro no se puede medir"))
+        sseason = df.loc[df["league"] == league, "season"].dropna()
+        sseason = sseason.iloc[0] if len(sseason) else ""
+        png_sf = SF.filters_png(sff, int(tid), sty_pick, league, sseason, handle, crest(int(tid)), acc_t)
+        st.image(png_sf, width="stretch")
+        st.download_button("Descargar filtros de estilo", png_sf,
+                           f"Style_{sty_pick}_{sff.at[int(tid), 'team']}.png".replace(" ", "_"), "image/png", key="dl_sf")
+        with st.expander("Mapa de estilos de la liga", expanded=False):
+            png_map = SF.map_png(sff, league, sseason, handle, sff.at[int(tid), "team"], acc_t)
+            st.image(png_map, width="stretch")
+            st.download_button("Descargar mapa de estilos", png_map, f"Style_map_{league}.png".replace(" ", "_"),
+                               "image/png", key="dl_sfmap")
 
     shots_lg = D.load_shots(league)
     if shots_lg is not None and tid is not None:
